@@ -1,0 +1,52 @@
+name: Verify
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: '1.25.x'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '25'
+          cache: npm
+          cache-dependency-path: components/registry/package-lock.json
+      - run: npm ci --prefix components/registry
+      # The synthetic recovery test deliberately requires this exact image to
+      # be present; GitHub-hosted runners start without a populated image cache.
+      - run: docker pull postgres@sha256:0027bef26712baaee437a4ea48fdf3d2d2e2bc5f0d81615374408ca320f3c7e3
+      - name: Install continuity verification prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes age
+      - run: ./scripts/verify.sh
+      - name: Verify independently managed synthetic components
+        run: ./scripts/verify-separate-composition.sh
+      - run: docker compose -f deploy/compose.synthetic.yml up --build --exit-code-from demonstration
+      - if: always()
+        run: docker compose -f deploy/compose.synthetic.yml down
+  images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          target: ledger
+          platforms: linux/amd64,linux/arm64
+          push: false
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          target: participant
+          platforms: linux/amd64,linux/arm64
+          push: false

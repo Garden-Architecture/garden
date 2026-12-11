@@ -1,0 +1,5 @@
+1db194598f8def49a95fa77b044e7b9882914c1c84440d83bdba90cb0ccfa135  components/registry/src/core/extensions/manifest.ts
+2540a8c02feb4d07d6b6006f67dd42fb00300c49d55f7bbe81ab112088bacf31  components/registry/src/core/ledgers/conformance.ts
+bd005b96ea3e725333c613552320d89c455d4486d531d3d3838b4593013d4820  components/registry/src/core/ledgers/contract.ts
+4fd269b6a9106c6e0a7d960a7cb8daf69a812519b432604e1eb69a11f1406238  components/registry/src/core/ledgers/registry.test.ts
+a08538b4cefa772dcc8d1364393c71405e25fc696ac4c417cc58179992f9638e  components/registry/src/core/ledgers/registry.ts

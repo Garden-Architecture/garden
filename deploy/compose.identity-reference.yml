@@ -1,0 +1,72 @@
+# Disposable synthetic identity reference. This publishes two random ports on
+# host loopback only, uses project-scoped networking and one disposable key
+# volume. It declares no external resource, shared container or fixed name.
+#
+# It is a verifier fixture, not a production identity provider. Never provide
+# real user accounts, Garden context or production signing material.
+services:
+  identity-keygen:
+    build:
+      context: ..
+      target: identity-reference
+    user: "0:0"
+    command: ["-generate-key", "/run/garden-identity/signing.pem", "-key-mode", "0644"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - identity-signing:/run/garden-identity
+  database:
+    image: postgres:17@sha256:0027bef26712baaee437a4ea48fdf3d2d2e2bc5f0d81615374408ca320f3c7e3
+    environment:
+      POSTGRES_USER: garden_test
+      POSTGRES_PASSWORD: synthetic-test-only
+      POSTGRES_DB: garden_test
+    ports:
+      - "127.0.0.1:${GARDEN_IDENTITY_DB_PORT:?required}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "psql -v ON_ERROR_STOP=1 -U garden_test -d garden_test -At -c 'SELECT 1'"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  identity-provider:
+    build:
+      context: ..
+      target: identity-reference
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    depends_on:
+      identity-keygen:
+        condition: service_completed_successfully
+    environment:
+      GARDEN_OIDC_REFERENCE_PROFILE: synthetic
+      GARDEN_OIDC_BIND: 0.0.0.0:8080
+      GARDEN_OIDC_ISSUER: http://127.0.0.1:${GARDEN_IDENTITY_PROVIDER_PORT:?required}
+      GARDEN_OIDC_AUDIENCE: garden-api
+      GARDEN_OIDC_KEY_FILE: /run/garden-identity/signing.pem
+      GARDEN_OIDC_HUMAN_USERNAME: ${GARDEN_IDENTITY_HUMAN_USERNAME:?required}
+      GARDEN_OIDC_HUMAN_PASSWORD: ${GARDEN_IDENTITY_HUMAN_PASSWORD:?required}
+      GARDEN_OIDC_HUMAN_SUBJECT: ${GARDEN_IDENTITY_HUMAN_SUBJECT:?required}
+      GARDEN_OIDC_HUMAN_CLIENT_ID: ${GARDEN_IDENTITY_HUMAN_CLIENT_ID:?required}
+      GARDEN_OIDC_HUMAN_REDIRECT_URI: ${GARDEN_IDENTITY_HUMAN_REDIRECT_URI:?required}
+      GARDEN_OIDC_HUMAN_SCOPES: ${GARDEN_IDENTITY_HUMAN_SCOPES:?required}
+      GARDEN_OIDC_SOFTWARE_CLIENT_ID: ${GARDEN_IDENTITY_SOFTWARE_CLIENT_ID:?required}
+      GARDEN_OIDC_SOFTWARE_CLIENT_SECRET: ${GARDEN_IDENTITY_SOFTWARE_CLIENT_SECRET:?required}
+      GARDEN_OIDC_SOFTWARE_SUBJECT: ${GARDEN_IDENTITY_SOFTWARE_SUBJECT:?required}
+      GARDEN_OIDC_SOFTWARE_SCOPES: ${GARDEN_IDENTITY_SOFTWARE_SCOPES:?required}
+      GARDEN_OIDC_SERVICE_CLIENT_ID: ${GARDEN_IDENTITY_SERVICE_CLIENT_ID:?required}
+      GARDEN_OIDC_SERVICE_CLIENT_SECRET: ${GARDEN_IDENTITY_SERVICE_CLIENT_SECRET:?required}
+      GARDEN_OIDC_SERVICE_SUBJECT: ${GARDEN_IDENTITY_SERVICE_SUBJECT:?required}
+      GARDEN_OIDC_SERVICE_SCOPES: ${GARDEN_IDENTITY_SERVICE_SCOPES:?required}
+    ports:
+      - "127.0.0.1:${GARDEN_IDENTITY_PROVIDER_PORT:?required}:8080"
+    volumes:
+      - identity-signing:/run/garden-identity:ro
+    healthcheck:
+      test: ["CMD", "/garden-oidc-reference", "-healthcheck", "http://127.0.0.1:8080/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+volumes:
+  identity-signing:

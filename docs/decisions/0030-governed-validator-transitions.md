@@ -1,0 +1,11 @@
+# ADR 0030: Governed validator transitions
+
+Status: synthetic implementation; deployment and Product Version semantics remain outstanding.
+
+A Ledger keeps its provisioning identity and initial validator binding. New operations record the validator identifier used. Existing operation records are not backfilled: absence of the identifier means it is unknown, not that the initial validator was proven to have run.
+
+A validator transition is a standalone `ActivateValidator` plan containing the expected current and proposed next identifiers. At the effect boundary Garden Gate must supply exact-plan approval; standing authorisation is insufficient. The Kernel requires both implementations to be registered, verifies the current graph against each, rejects stale or mixed transitions and appends the transition and its authorisation as an operation. The transition applies to subsequent operations. Current selection is read from authoritative operations, not from a rebuildable projection. Product-specific rules remain in the Product validator.
+
+A database trigger rejects an operation without the active identifier after a transition, preventing an older service that omits this field from committing. A newly composed Product service also rejects startup when its active validator is not registered; an in-flight service rechecks the active identifier at each effect boundary. These checks rely on trusted service code, the registered implementations, database writers and privileged administrators. An identifier alone does not authenticate code. Both validator callbacks must check the complete current graph when called with no expanded changes; merely checking individual proposed changes is insufficient for compatibility.
+
+Isolated tests cover plan approval, rejection, missing and incompatible versions, old writer denial, reconstruction, and service restart. The Product-domain test uses the same Product rules under a distinct synthetic identifier; this is not a claim that a real v2 exists. The independent restore test checks retained active identity and a subsequent synthetic operation. Protected operational upgrade, independently deployed replacement code, semantic version policy, historical code attestation and Product/Tree Versions remain open. Migration files `0010` and `0011` have not been applied to an existing Garden.

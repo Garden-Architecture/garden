@@ -1,0 +1,9 @@
+# Architectural learning and Garden Inception
+
+The reference implementation is also research into Garden Architecture. Published architecture and standards express current understanding; implementation experience can reveal ambiguities, discoveries, deficiencies and possible corrections. Capture meaningful learning alongside ADRs and verification evidence as it arises, without treating documentation as a separate delivery phase.
+
+For each material learning, record the publication, version and section; situation and prior assumption; observed implementation and evidence; what was learned and its implications; any proposed clarification; and relevant Decisions, Work Items and checkpoints. Classify it as an implementation deficiency, architectural ambiguity, architectural discovery, proposed correction, or implementation-specific decision. A proposed change to a published architectural principle or normative standard requires owner review; do not change a standard merely to accommodate this implementation.
+
+Preserve the history needed for the owner's eventual **Garden Inception** retrospective: original motivation and donor provenance; reuse, decisions and actual verification; mistakes, abandoned assumptions and later corrections; the original static Product Tree and its initially unclosed broad items despite work; the evolved tree; future native Ledger transition; and actual human/model participation. Keep observation and timing distinct from later interpretation. Do not draft the finished article or publish it now. When suitable Ledgers exist, link this evidence to publications, Decisions, Work Items, outcomes and Materials in the Garden; do not invent prior Ledger operations or migrate authoritative context before owner approval.
+
+The chronological notes in [observations.md](observations.md) link existing evidence rather than replacing ADRs, test results or the living Product Tree.

@@ -1,0 +1,9 @@
+# 0004: Evaluate exact approval at the apply boundary
+
+Status: experimental, 26 November 2026.
+
+The Gate authorisation adapter checks a resolved approval's decision ID, plan ID and hash, executor, approver, expiry and authority version, then asks a separate authority source to re-evaluate the executor immediately before the Kernel's apply. Missing sources, rejection, mismatch and expired decisions fail closed. This is an adaptation of Futurematic Core's `src/core/lifecycle/contracts.ts` exact approval checks (observed commit `14f445cb30c320d70ce150b8c97338c4a1bcbecc`, SHA-256 `db1cf690c28d3a79c5248bca32ad2d105e173e9e4db4e626cadb5d1cbf632b05`) and `src/core/authorization/{authority,evaluator}.ts` (SHA-256 `89b98e9bec8ec18c986c5246f6212916a58e7a5867f05e6b4015276d03b9c9f1` and `ae56a7cbb377c2c7cda39356fd9df8abff2721fbecc92f20fccefc0171ed2fb7`). It is a small Go boundary adaptation, not a port of the donor's complete evaluator or lifecycle.
+
+The PostgreSQL integration test uses synthetic in-memory approval and authority sources. There is no authenticated principal, authoritative Decision Ledger, delegation implementation, persistent Gate policy or production authority source, and no atomic guarantee against an external source changing after evaluation. Those are required before this is an actual end-to-end authority boundary. The callback is not an interface or deployment; direct store access is still not secured. Do not claim F1 approval or Garden Gate acceptance.
+
+The plan digest additionally binds proposer and action class as well as expanded changes, policy digest and base revision. This changes the experimental digest algorithm: pre-change plans must be replanned and reapproved; no automatic re-signing or approval carry-forward is allowed. This repository has no deployed data migration or compatibility mechanism yet.

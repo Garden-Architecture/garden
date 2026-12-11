@@ -1,0 +1,24 @@
+# One-shot participant CLI. Remote Ledger origins require explicit HTTPS opt-in
+# and a separately verified private connection and trust configuration.
+services:
+  participant:
+    build:
+      context: ..
+      target: participant
+    network_mode: host
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      GARDEN_TENANT: ${GARDEN_TENANT:?required}
+      GARDEN_PRODUCT_API: ${GARDEN_PRODUCT_API:?required}
+      GARDEN_LEDGER_ALLOW_REMOTE: ${GARDEN_LEDGER_ALLOW_REMOTE:-0}
+      GARDEN_CONNECTION_ID: ${GARDEN_CONNECTION_ID:-}
+      GARDEN_CONNECTION_PURPOSE: ${GARDEN_CONNECTION_PURPOSE:-}
+      GARDEN_PARTICIPANT_PROOF_COMMAND: /usr/local/bin/garden-participant-key
+      GARDEN_PARTICIPANT_KEY: /run/garden/participant.key
+      GARDEN_PARTICIPANT_BINDING: /run/garden/binding.json
+      NODE_EXTRA_CA_CERTS: /run/garden/service.crt
+    volumes:
+      - ${GARDEN_PARTICIPANT_DIR:?required}:/run/garden:ro
+    # Supply e.g. `run --rm participant session <product-id>` after setup.

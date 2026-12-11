@@ -1,0 +1,15 @@
+.git
+context
+.garden-dev-storage
+.garden-dev
+.garden-first
+.garden-releases
+.DS_Store
+**/node_modules
+**/dist
+**/__pycache__
+*.pem
+*.key
+*.crt
+.env
+.env.*

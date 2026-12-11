@@ -1,0 +1,6 @@
+Garden Architecture
+Copyright 2026 Gareth Faull
+
+The Go Kernel substrate incorporates and modifies source from Content Ledger. Its Apache License 2.0 text and donor-source hashes are retained under docs/provenance/. Modified surviving files carry modification notices.
+
+Registry, Runtime Store, People, Decision, Product and authentication-related code includes extracts or adaptations from Futurematic Core. The source paths and recorded hashes are retained in docs/provenance/ and the relevant architectural decisions.

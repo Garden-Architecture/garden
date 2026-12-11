@@ -1,0 +1,13 @@
+# Optional OAuth client-credentials/DPoP configuration. The participant
+# directory is mounted read-only by compose.participant.yml and must contain
+# owner-provisioned private files readable only by the participant UID.
+services:
+  participant:
+    environment:
+      GARDEN_PARTICIPANT_AUTH: oidc-dpop
+      GARDEN_OIDC_ISSUER: ${GARDEN_OIDC_ISSUER:?required}
+      GARDEN_OIDC_CLIENT_ID: ${GARDEN_OIDC_CLIENT_ID:?required}
+      GARDEN_OIDC_CLIENT_SECRET_FILE: /run/garden/oauth-client-secret
+      GARDEN_OIDC_DPOP_KEY: /run/garden/dpop.pem
+      GARDEN_OIDC_SCOPE: ${GARDEN_OIDC_SCOPE:?required}
+      GARDEN_OIDC_SYNTHETIC_LOOPBACK: ${GARDEN_OIDC_SYNTHETIC_LOOPBACK:-0}

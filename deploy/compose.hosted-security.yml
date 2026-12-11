@@ -1,0 +1,10 @@
+# Candidate hosted Ledger profile. Apply with compose.ledger.yml. This does not
+# create a Garden, network tunnel, identity provider or authority records.
+services:
+  ledger:
+    environment:
+      GARDEN_OPERATIONAL_PROFILE: hosted
+      GARDEN_AUTH_MODE: oidc
+      GARDEN_DPOP_REQUIRED: '1'
+      GARDEN_DPOP_NONCE_REQUIRED: '1'
+      GARDEN_CONNECTION_REQUIRED: '1'

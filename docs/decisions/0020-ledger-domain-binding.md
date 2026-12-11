@@ -1,0 +1,9 @@
+# 0020: Durable Ledger validator identity
+
+Status: experimental, 27 November 2026.
+
+A newly provisioned empty Ledger can be bound to a tenant, Ledger identity and versioned domain validator. The authenticated provisioning capability requires a genesis-scoped principal; binding is single-use and the identity row rejects normal updates and deletes. A bound Ledger's Kernel apply transaction looks up its required validator and fails closed when the composition does not register that version. This mechanism is generic: Product rules are registered by Product composition, and a second synthetic domain exercises the same mechanism. A Product service checks its configured identity against the binding at startup.
+
+The mechanism is not yet a complete operational security boundary. Older, unbound schemas remain legacy and can still run without domain validation; the Product service refuses to start without its binding. A database owner can alter or remove schema protections, a process with privileged SQL can bypass application semantics, and arbitrary in-process code could falsely register a validator under a known identity. Validator implementation provenance, role-separated SQL permissions, domain-rule upgrades, authenticated provisioning UX and independently started failure tests remain open. No existing development Ledger was modified or automatically adopted.
+
+An isolated test additionally dumps a synthetic Product schema and restores it to a newly created database on the same disposable PostgreSQL instance. It compares operations, Node, relationship, Material and Ledger identity rows and checks reconstructed history and projection integrity. This is not a complete Garden backup, off-host recovery, durable backup storage or proof of restore of People and Decision authorities.

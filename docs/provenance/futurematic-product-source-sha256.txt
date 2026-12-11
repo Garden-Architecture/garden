@@ -1,0 +1,3 @@
+8443b5c2ea95e9b9bc299643004a7dcc2964ec8ebe9fa6c98d0e7790dc2b0526  src/domains/product/manifest.ts
+29732a744499310c9f8f311bb52c272a32d2097d6accc1ff416b715493f78f27  src/domains/product-ledger/product-entity-v2.ts
+d4e51561adec53122f8bbb3438b4440a48d5e3ba8617ac7a6227129b41891ff1  src/domains/product-ledger/product-model-v2.test.ts

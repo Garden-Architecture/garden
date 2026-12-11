@@ -1,0 +1,216 @@
+[
+  {
+    "name": "minimal product",
+    "kind": "product",
+    "data": {
+      "description": "A Product",
+      "purpose": "A purpose"
+    },
+    "valid": true
+  },
+  {
+    "name": "missing purpose",
+    "kind": "product",
+    "data": {
+      "description": "A Product"
+    },
+    "valid": false
+  },
+  {
+    "name": "blank purpose",
+    "kind": "product",
+    "data": {
+      "description": "A Product",
+      "purpose": "  "
+    },
+    "valid": false
+  },
+  {
+    "name": "source snapshot",
+    "kind": "product",
+    "data": {
+      "description": "D",
+      "purpose": "P",
+      "importSource": {
+        "standardVersion": "0.1",
+        "snapshotAt": "2026-11-27T10:00:00Z"
+      },
+      "snapshotMetadata": {
+        "source": "fixture"
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "unknown source field",
+    "kind": "product",
+    "data": {
+      "description": "D",
+      "purpose": "P",
+      "importSource": {
+        "standardVersion": "0.1",
+        "unknown": true
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "invalid snapshot time",
+    "kind": "product",
+    "data": {
+      "description": "D",
+      "purpose": "P",
+      "importSource": {
+        "standardVersion": "0.1",
+        "snapshotAt": "yesterday"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "goal",
+    "kind": "goal",
+    "data": {
+      "outcome": "Better context",
+      "description": "Why",
+      "snapshotOrder": 1
+    },
+    "valid": true
+  },
+  {
+    "name": "goal missing outcome",
+    "kind": "goal",
+    "data": {
+      "description": "Why"
+    },
+    "valid": false
+  },
+  {
+    "name": "job statement",
+    "kind": "job",
+    "data": {
+      "jobToBeDone": "When needed, complete the task"
+    },
+    "valid": true
+  },
+  {
+    "name": "structured job",
+    "kind": "job",
+    "data": {
+      "jobToBeDone": {
+        "actor": "Participant",
+        "situation": "When needed",
+        "motivation": "Complete work",
+        "expectedOutcome": "Progress"
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "invalid structured job",
+    "kind": "job",
+    "data": {
+      "jobToBeDone": {
+        "situation": "When needed",
+        "motivation": "Complete work"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "unknown job field",
+    "kind": "job",
+    "data": {
+      "jobToBeDone": {
+        "situation": "When needed",
+        "motivation": "Complete work",
+        "expectedOutcome": "Progress",
+        "extra": "no"
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "work metadata",
+    "kind": "work-item",
+    "data": {
+      "description": " Do work ",
+      "status": "planned",
+      "acceptanceCriteria": [
+        "Observed"
+      ],
+      "snapshotMetadata": {
+        "source": "fixture"
+      },
+      "snapshotOrder": 0
+    },
+    "valid": true
+  },
+  {
+    "name": "wrong status type",
+    "kind": "work-item",
+    "data": {
+      "description": "Work",
+      "status": 7
+    },
+    "valid": false
+  },
+  {
+    "name": "invalid acceptance",
+    "kind": "work-item",
+    "data": {
+      "description": "Work",
+      "acceptanceCriteria": [
+        ""
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "invalid metadata",
+    "kind": "work-item",
+    "data": {
+      "description": "Work",
+      "snapshotMetadata": []
+    },
+    "valid": false
+  },
+  {
+    "name": "fractional order",
+    "kind": "work-item",
+    "data": {
+      "description": "Work",
+      "snapshotOrder": 1.5
+    },
+    "valid": false
+  },
+  {
+    "name": "unsupported field",
+    "kind": "work-item",
+    "data": {
+      "description": "Work",
+      "unexpected": true
+    },
+    "valid": false
+  },
+  {
+    "name": "valid provenance",
+    "kind": "work-item",
+    "data": {
+      "description": "Work",
+      "provenance": {
+        "source": "fixture"
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "invalid provenance",
+    "kind": "work-item",
+    "data": {
+      "description": "Work",
+      "provenance": "fixture"
+    },
+    "valid": false
+  }
+]

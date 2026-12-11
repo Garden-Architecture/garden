@@ -1,0 +1,11 @@
+# 0022: Bounded Product exchange and participant verification
+
+Status: experimental, 27 November 2026.
+
+The Product mutation validator and TypeScript schema consume the same acceptance fixture corpus. Validation rejects blank required text without trimming nonblank source values. This reconciles the demonstrated field shapes; a finite corpus does not prove complete equivalence for every JSON input or Product Tree extension.
+
+External URL Materials can have unknown media type and byte size. Migration 0008 permits null for those derived attributes without altering historical operations or existing values. The compiler emits Material intents without inventing unknown values. An export from the current implementation includes an explicit identity/provenance envelope; the compiler validates that envelope and reuses relationship and Material identities and known attributes when building an import plan. A synthetic PostgreSQL test imports, evolves, exports and imports a tree into a second empty bound Product Ledger, with a fresh exact-plan approval, then compares the supported snapshot semantics and identities. The two synthetic Ledger schemas share the test's People and Decision authorities and PostgreSQL server; this is not an independent multi-Garden authority test or a complete portable exchange standard.
+
+A separate signed software participant is granted scoped Product execution by the synthetic owner and may apply an owner-approved exact plan. Tests deny self-grant, self-approval, owner impersonation and execution after revocation. This is still per-plan owner approval, with synthetic credentials from one test issuer; it does not implement standing routine authority, credential lifecycle or ordinary database privilege isolation.
+
+Material import, the source-specific identity envelope and whitespace preservation are implementation choices, not changes to published standards. Organisation Goal mapping, general external relationships, cross-implementation exchange, repeated import semantics, explicit Product/Tree Versions, SQL isolation and owner-controlled deployment remain open. Migration 0008 has only been applied to disposable test databases; existing development data and services were not migrated.

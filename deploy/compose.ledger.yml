@@ -1,0 +1,32 @@
+# Experimental Linux reference: pre-provisioned services and TLS are required.
+# Host networking retains loopback-only listening. No ports are published.
+services:
+  ledger:
+    build:
+      context: ..
+      target: ledger
+    network_mode: host
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      GARDEN_OPERATIONAL_PROFILE: local-owner
+      GARDEN_BIND: 127.0.0.1:${GARDEN_LEDGER_PORT:-8080}
+      GARDEN_AUTH_MODE: ${GARDEN_AUTH_MODE:-legacy}
+      GARDEN_DPOP_REQUIRED: ${GARDEN_DPOP_REQUIRED:-0}
+      GARDEN_DPOP_NONCE_REQUIRED: ${GARDEN_DPOP_NONCE_REQUIRED:-0}
+      GARDEN_CONNECTION_REQUIRED: ${GARDEN_CONNECTION_REQUIRED:-0}
+      GARDEN_TENANT: ${GARDEN_TENANT:?required}
+      GARDEN_LEDGER_ID: ${GARDEN_LEDGER_ID:?required}
+      GARDEN_ISSUER: ${GARDEN_ISSUER:?required}
+      GARDEN_AUDIENCE: ${GARDEN_AUDIENCE:?required}
+      GARDEN_AUTH_ED25519_PUBLIC_BASE64: ${GARDEN_AUTH_ED25519_PUBLIC_BASE64:-}
+      GARDEN_TARGET_DSN: ${GARDEN_TARGET_DSN:?required}
+      GARDEN_PEOPLE_DSN: ${GARDEN_PEOPLE_DSN:?required}
+      GARDEN_DECISION_DSN: ${GARDEN_DECISION_DSN:?required}
+      GARDEN_TLS_CERT_FILE: /run/garden/service.crt
+      GARDEN_TLS_KEY_FILE: /run/garden/service.key
+      GARDEN_MATERIAL_DIR: /var/lib/garden/materials
+    volumes:
+      - ${GARDEN_TLS_DIR:?required}:/run/garden:ro
+      - ${GARDEN_MATERIAL_DIR:?required}:/var/lib/garden/materials

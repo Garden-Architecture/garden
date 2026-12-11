@@ -1,0 +1,12 @@
+/context/
+/.garden-dev-storage/
+.DS_Store
+__pycache__/
+
+/components/registry/node_modules/
+
+/.garden-dev/
+/components/registry/dist/
+
+/.garden-first/
+/.garden-releases/

@@ -1,0 +1,9 @@
+# Optional participant-local state. The supplied host directory must already be
+# private and writable by the participant container UID (65532).
+services:
+  participant:
+    environment:
+      GARDEN_PARTICIPANT_STATE_DIR: /var/lib/garden-participant
+      GARDEN_PARTICIPANT_CACHE_ID: ${GARDEN_PARTICIPANT_CACHE_ID:?required}
+    volumes:
+      - ${GARDEN_PARTICIPANT_STATE_DIR:?required}:/var/lib/garden-participant

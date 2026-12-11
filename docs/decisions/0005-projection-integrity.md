@@ -1,0 +1,7 @@
+# 0005: Verify projections before planning and applying
+
+Status: experimental, 26 November 2026.
+
+A corrupted projection must not silently drive a Kernel mutation. Before planning, acquire the Kernel writer lock, replay operations in a savepoint, compare exact canonical database values for node, relationship, Material and role projections, roll back the replay and use the same transaction for planning. Before apply, repeat the check under the writer lock. A mismatch or replay failure rejects the operation. Reconstruction can repair these projections in a separate transaction. This is deliberately simple and expensive: the entire retained history is replayed per plan and apply. Optimisation needs equivalent correctness evidence.
+
+The check is not a complete security boundary. It assumes all authorised writers use the same advisory lock and cannot defend against an administrator or arbitrary SQL writer. Policy sets and other non-graph projections have not been verified; planning authority and policy validation therefore remain incomplete. Existing application interfaces and separate services are not wired up. Materials support create, amend, retire and restore, including historical metadata, without fetching remote content; exceptional erasure, complete provenance, and unavailable-link behaviour remain unverified. Effective-time semantics and production migration remain open. Two isolated PostgreSQL schemas with synthetic authorizers are a useful isolation fixture, not an implemented Ledger registry or proof of real independent governance.
