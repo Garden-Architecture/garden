@@ -3,6 +3,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"garden.local/architecture/internal/domain"
 	"garden.local/architecture/internal/gardengate"
 	"garden.local/architecture/internal/governance"
+	"garden.local/architecture/internal/history"
 	"garden.local/architecture/internal/kernel"
 	"garden.local/architecture/internal/materialblob"
 	"garden.local/architecture/internal/store"
@@ -30,6 +32,15 @@ type Server struct {
 	Ledgers         map[string]Ledger
 	MaterialRoot    string
 	CheckConnection func(context.Context, auth.Principal, string, string, string, string) error
+	// Lifecycle is an optional authority-evaluation composition. It does not
+	// execute, fence or record the requested action.
+	Lifecycle *gardengate.LifecycleGate
+	// PlanOutcome is an opt-in proof for legacy whole-Ledger Plan bases. The
+	// deployment must ensure all writers enforce the same serialized Kernel.
+	PlanOutcome bool
+	// IncrementalHistory is experimental and absent from operational composition.
+	IncrementalHistory *history.Service
+	ContextHistory     *history.ContextService
 }
 
 func (s Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -145,6 +156,198 @@ func (s Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return position, nil
 	}
 	switch parts[3] {
+	case "context-records":
+		if r.Method != http.MethodPost || s.ContextHistory == nil || s.ContextHistory.Store != ledger.Store || s.ContextHistory.Tenant != ledger.Tenant || s.ContextHistory.Ledger != parts[2] {
+			http.Error(w, `{"error":"records unavailable"}`, http.StatusServiceUnavailable)
+			return
+		}
+		var request history.RecordRequest
+		if decode(&request) != nil {
+			fail()
+			return
+		}
+		result, err := s.ContextHistory.Records(ctx, principal, request)
+		if errors.Is(err, history.ErrDenied) {
+			http.Error(w, `{"error":"records restricted"}`, http.StatusForbidden)
+			return
+		}
+		if errors.Is(err, history.ErrCursor) {
+			http.Error(w, `{"error":"records changed"}`, http.StatusConflict)
+			return
+		}
+		if err != nil {
+			http.Error(w, `{"error":"records unavailable"}`, http.StatusServiceUnavailable)
+			return
+		}
+		json.NewEncoder(w).Encode(result)
+	case "context-navigation":
+		if r.Method != http.MethodPost || s.ContextHistory == nil || s.ContextHistory.Store != ledger.Store || s.ContextHistory.Tenant != ledger.Tenant || s.ContextHistory.Ledger != parts[2] {
+			http.Error(w, `{"error":"navigation unavailable"}`, http.StatusServiceUnavailable)
+			return
+		}
+		var request history.NavigationRequest
+		if decode(&request) != nil {
+			fail()
+			return
+		}
+		result, err := s.ContextHistory.Navigate(ctx, principal, request)
+		if errors.Is(err, history.ErrDenied) {
+			http.Error(w, `{"error":"navigation restricted"}`, http.StatusForbidden)
+			return
+		}
+		if errors.Is(err, history.ErrCursor) {
+			http.Error(w, `{"error":"navigation continuity unavailable"}`, http.StatusConflict)
+			return
+		}
+		if err != nil {
+			http.Error(w, `{"error":"navigation unavailable"}`, http.StatusServiceUnavailable)
+			return
+		}
+		json.NewEncoder(w).Encode(result)
+	case "context-history":
+		if r.Method != http.MethodPost || s.ContextHistory == nil || s.ContextHistory.Store != ledger.Store || s.ContextHistory.Tenant != ledger.Tenant || s.ContextHistory.Ledger != parts[2] {
+			http.Error(w, `{"error":"context unavailable"}`, http.StatusServiceUnavailable)
+			return
+		}
+		var request history.ContextRequest
+		if decode(&request) != nil {
+			fail()
+			return
+		}
+		result, err := s.ContextHistory.Read(ctx, principal, request)
+		if errors.Is(err, history.ErrDenied) {
+			http.Error(w, `{"error":"context restricted"}`, http.StatusForbidden)
+			return
+		}
+		if errors.Is(err, history.ErrCursor) {
+			http.Error(w, `{"error":"context continuity unavailable"}`, http.StatusConflict)
+			return
+		}
+		if err != nil {
+			http.Error(w, `{"error":"context unavailable"}`, http.StatusServiceUnavailable)
+			return
+		}
+		json.NewEncoder(w).Encode(result)
+	case "node-history":
+		if r.Method != http.MethodPost || s.IncrementalHistory == nil || s.IncrementalHistory.Store != ledger.Store || s.IncrementalHistory.Tenant != ledger.Tenant || s.IncrementalHistory.Ledger != parts[2] {
+			http.Error(w, `{"error":"history unavailable"}`, http.StatusServiceUnavailable)
+			return
+		}
+		var request history.Request
+		if decode(&request) != nil {
+			fail()
+			return
+		}
+		result, err := s.IncrementalHistory.Read(ctx, principal, request)
+		if errors.Is(err, history.ErrDenied) {
+			http.Error(w, `{"error":"history restricted"}`, http.StatusForbidden)
+			return
+		}
+		if errors.Is(err, history.ErrCursor) {
+			http.Error(w, `{"error":"history cursor incompatible"}`, http.StatusConflict)
+			return
+		}
+		if err != nil {
+			http.Error(w, `{"error":"history unavailable"}`, http.StatusServiceUnavailable)
+			return
+		}
+		json.NewEncoder(w).Encode(result)
+	case "plan-outcome":
+		if r.Method != http.MethodPost || !s.PlanOutcome || s.Lifecycle == nil || s.CheckConnection != nil {
+			http.Error(w, `{"error":"plan outcome unavailable"}`, http.StatusServiceUnavailable)
+			return
+		}
+		policyMatches := false
+		switch policy := s.Lifecycle.Policy.(type) {
+		case gardengate.ProductLifecyclePolicy:
+			policyMatches = parts[2] == "product" && policy.Product == ledger.Store && policy.Tenant == ledger.Tenant
+		case gardengate.LedgerLifecyclePolicy:
+			policyMatches = policy.Target == parts[2] && policy.Ledger == ledger.Store && policy.Tenant == ledger.Tenant
+		}
+		if !policyMatches {
+			http.Error(w, `{"error":"plan outcome unavailable"}`, http.StatusServiceUnavailable)
+			return
+		}
+		fence, ok := ledger.Service.(interface{ LegacyPlanFenceStore() store.Store })
+		if !ok || fence.LegacyPlanFenceStore() != ledger.Store {
+			http.Error(w, `{"error":"plan outcome unavailable"}`, http.StatusServiceUnavailable)
+			return
+		}
+		var request gardengate.LifecycleRequest
+		if decode(&request) != nil || request.Action != gardengate.Reconcile {
+			fail()
+			return
+		}
+		var result map[string]interface{}
+		var denied bool
+		err := ledger.Store.InWriteTransaction(ctx, func(locked context.Context) error {
+			decision, err := s.Lifecycle.Evaluate(locked, request)
+			if err != nil || decision.Outcome == gardengate.LifecycleUnavailable {
+				return fmt.Errorf("authority unavailable")
+			}
+			if decision.Outcome != gardengate.LifecycleAllow {
+				denied = true
+				return nil
+			}
+			tx, err := ledger.Store.OpenTx(locked)
+			if err != nil {
+				return err
+			}
+			defer tx.Rollback()
+			plan, err := tx.GetPlan(locked, request.PlanID)
+			if err != nil || plan.AsOfSeq == nil || plan.Hash != request.PlanHash {
+				return fmt.Errorf("plan unavailable")
+			}
+			var count, seq int64
+			err = store.Connection(locked, ledger.Store.DB()).QueryRowContext(locked, `SELECT count(*), COALESCE(max(seq),0) FROM operations WHERE plan_id=$1`, plan.ID).Scan(&count, &seq)
+			if err != nil || count > 1 {
+				return fmt.Errorf("operation history unavailable or inconsistent")
+			}
+			position, err := ledger.Store.ResolveAsOf(locked, domain.AsOf{})
+			if err != nil {
+				return err
+			}
+			result = map[string]interface{}{"tenant": ledger.Tenant, "ledger": parts[2], "plan_id": plan.ID, "plan_hash": plan.Hash, "basis": *plan.AsOfSeq, "position": position, "state": "unknown", "gate_decision": decision}
+			if count == 1 {
+				op, err := tx.GetOperation(locked, seq)
+				if err != nil || op.PlanID != plan.ID || op.PlanHash != plan.Hash {
+					return fmt.Errorf("receipt mismatch")
+				}
+				result["state"], result["operation"] = "committed", op
+			} else if position > *plan.AsOfSeq {
+				result["state"] = "stale-non-effect"
+			}
+			return nil
+		})
+		if denied {
+			http.Error(w, `{"error":"lifecycle action denied"}`, http.StatusForbidden)
+			return
+		}
+		if err != nil {
+			http.Error(w, `{"error":"plan outcome unavailable"}`, http.StatusServiceUnavailable)
+			return
+		}
+		json.NewEncoder(w).Encode(result)
+	case "lifecycle":
+		if r.Method != http.MethodPost || s.Lifecycle == nil || parts[2] != "product" || s.CheckConnection != nil {
+			http.Error(w, `{"error":"lifecycle evaluation unavailable"}`, http.StatusServiceUnavailable)
+			return
+		}
+		var request gardengate.LifecycleRequest
+		if decode(&request) != nil {
+			fail()
+			return
+		}
+		decision, err := s.Lifecycle.Evaluate(ctx, request)
+		if err != nil || decision.Outcome == gardengate.LifecycleUnavailable {
+			http.Error(w, `{"error":"lifecycle authority unavailable"}`, http.StatusServiceUnavailable)
+			return
+		}
+		if decision.Outcome == gardengate.LifecycleDeny {
+			http.Error(w, `{"error":"lifecycle action denied"}`, http.StatusForbidden)
+			return
+		}
+		json.NewEncoder(w).Encode(decision)
 	case "material-stage":
 		if r.Method != http.MethodPost || s.MaterialRoot == "" {
 			fail()
@@ -272,18 +475,24 @@ func (s Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		var seq int64
 		if e := ledger.Store.DB().QueryRowContext(ctx, `SELECT seq FROM operations WHERE plan_id=$1`, r.URL.Query().Get("plan_id")).Scan(&seq); e != nil {
-			fail()
+			if errors.Is(e, sql.ErrNoRows) {
+				// This is a point-in-time observation, not a terminal outcome:
+				// another transaction may still commit the plan.
+				http.Error(w, `{"error":"receipt not currently available","terminal":false}`, http.StatusNotFound)
+			} else {
+				http.Error(w, `{"error":"history unavailable"}`, http.StatusServiceUnavailable)
+			}
 			return
 		}
 		tx, e := ledger.Store.OpenTx(ctx)
 		if e != nil {
-			fail()
+			http.Error(w, `{"error":"history unavailable"}`, http.StatusServiceUnavailable)
 			return
 		}
 		defer tx.Rollback()
 		op, e := tx.GetOperation(ctx, seq)
 		if e != nil {
-			fail()
+			http.Error(w, `{"error":"history unavailable"}`, http.StatusServiceUnavailable)
 			return
 		}
 		json.NewEncoder(w).Encode(op)

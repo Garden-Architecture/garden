@@ -1,0 +1,9 @@
+import { describe, expect, it } from 'vitest';
+import { relationshipEmphasis, relationshipLayers, type RelationshipNode, type RelationshipEdge } from '@garden/ui';
+const nodes:RelationshipNode[]=[{id:'g1',title:'Outcome',layer:'primary',visualLevel:0},{id:'g2',title:'Middle',layer:'primary',visualLevel:1},{id:'g3',title:'Peer',layer:'primary',visualLevel:1},{id:'g4',title:'Cycle',layer:'primary'},{id:'p1',title:'Product one',layer:'terminal'},{id:'p2',title:'Product two',layer:'terminal'},{id:'p3',title:'Unrelated',layer:'terminal'}];
+const edges:RelationshipEdge[]=[{id:'a',from:'p1',to:'g2'},{id:'b',from:'g2',to:'g1'},{id:'c',from:'p1',to:'g1'},{id:'d',from:'p2',to:'g3'},{id:'e',from:'g3',to:'g2'},{id:'f',from:'g4',to:'g3'},{id:'g',from:'g3',to:'g4'}];
+describe('directional relationship view',()=>{
+ it('uses explicitly supplied visual levels, puts Products below Goals and never duplicates nodes',()=>{const layers=relationshipLayers(nodes,edges);expect(layers.at(-1)?.map(n=>n.id)).toEqual(['p1','p2','p3']);expect(layers.flat().map(n=>n.id).sort()).toEqual(nodes.map(n=>n.id).sort());expect(layers.find(l=>l.some(n=>n.id==='g2'))?.some(n=>n.id==='g3')).toBe(true);});
+ it('distinguishes direct and indirect contributions and excludes unrelated siblings',()=>{const m=relationshipEmphasis(nodes,edges,'p1');expect(m.get('p1')).toBe('selected');expect(m.get('g1')).toBe('direct');expect(m.get('g2')).toBe('direct');expect(m.get('g3')).toBe('unrelated');expect(m.get('p2')).toBe('unrelated');const n=relationshipEmphasis(nodes,edges,'g1');expect(n.get('g3')).toBe('indirect');expect(n.get('p2')).toBe('indirect');expect(n.get('p3')).toBe('unrelated');});
+ it('terminates on cycles without inventing a hierarchy',()=>{const derived=relationshipLayers(nodes.map(n=>({...n,visualLevel:undefined})),edges);expect(derived.find(l=>l.some(n=>n.id==='g3'))?.some(n=>n.id==='g4')).toBe(true);expect(relationshipEmphasis(nodes,edges,'g3').get('g4')).toBe('direct');});
+});

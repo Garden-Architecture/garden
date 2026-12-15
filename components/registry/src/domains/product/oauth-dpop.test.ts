@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDPoPKey, OAuthDPoPClient } from './oauth-dpop.js';
 
 let dir: string;
-beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'garden-oauth-client-test-')); await writeFile(join(dir, '.garden-session-marker'), 'oauth-dpop-test'); });
+beforeEach(async () => { dir = await mkdtemp(join(await realpath(tmpdir()), 'garden-oauth-client-test-')); await writeFile(join(dir, '.garden-session-marker'), 'oauth-dpop-test'); });
 afterEach(async () => {
   vi.restoreAllMocks();
   const info = await lstat(dir);

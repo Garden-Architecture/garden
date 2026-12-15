@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { productTreeSnapshotSchema } from './snapshot.js';
 import { productResourceSchemas } from './manifest.js';
+import { parseQualifiedReference } from './qualified-reference.js';
 
 export interface ProductIntent { kind: 'CreateNode' | 'CreateLink' | 'CreateMaterial'; payload: Record<string, unknown> }
 type Metadata = Record<string, unknown>;
@@ -9,12 +10,13 @@ const ledgerEnvelope = z.object({
   nodeMetadata: z.object({ ledger_id: z.literal('product'), resource_type: z.string(), schema_version: z.literal('1.0.0'), data: z.record(z.string(), z.unknown()) }).passthrough(),
   relationships: z.array(z.object({ id: z.string().min(1), type: z.string().min(1), target: z.string().min(1), metadata: z.record(z.string(), z.unknown()) }).strict()),
   materials: z.array(z.object({ id: z.string().min(1), url: z.string().url(), metadata: z.record(z.string(), z.unknown()), mediaType: z.string().min(1).optional(), byteSize: z.number().int().nonnegative().safe().optional(), hash: z.string().min(1).optional() }).strict()),
+  contributions: z.array(z.object({ id:z.string().min(1), title:z.string().min(1), target:z.string().min(1), nodeMetadata:z.record(z.string(),z.unknown()) }).strict()).optional(),
 }).strict();
 type Envelope = z.infer<typeof ledgerEnvelope>;
 
 // Compilation is pure and provisional: it neither writes nor approves a plan.
 // Unsupported source information fails closed instead of disappearing.
-export function compileSnapshot(input: unknown): ProductIntent[] {
+export function compileSnapshot(input: unknown, options?: { productTenant: string }): ProductIntent[] {
   const { productTree } = productTreeSnapshotSchema.parse(input);
   const root = productTree.product;
   const nodes: ProductIntent[] = [];
@@ -60,10 +62,26 @@ export function compileSnapshot(input: unknown): ProductIntent[] {
   };
   const verifyLinkCount = (source: Envelope | undefined, count: number) => { if (source && source.relationships.length !== count) throw new Error('Relationship identity envelope contains unsupported facts'); };
   rejectUnsupported(root, false);
-  if (root.organisationGoals?.length) throw new Error('Organisation Goal mapping is not yet supported');
   const product = envelope(root.metadata, 'product');
   addMaterials(root, product.source);
   addNode(root.id, root.name, 'product', { ...product.data, description: root.description, purpose: root.purpose, snapshotMetadata: product.clean, importSource: product.data.importSource ?? { standardVersion: productTree.standardVersion, ...(productTree.snapshotAt ? { snapshotAt: productTree.snapshotAt } : {}) } }, product.source);
+  if (root.organisationGoals?.length && (!options?.productTenant || !options.productTenant.trim())) throw new Error('Product authority is required for Organisation Goal references');
+  if (product.source?.contributions && product.source.contributions.length !== (root.organisationGoals ?? []).length) throw new Error('Contribution identity envelope does not match snapshot');
+  for (const reference of root.organisationGoals ?? []) {
+    const target = parseQualifiedReference(reference);
+    if (target.ledger !== 'organisation') throw new Error('Organisation Goal reference requires Organisation Ledger');
+    const from = { tenant: options!.productTenant, ledger: 'product', id: root.id };
+    const matches = product.source?.contributions?.filter((item) => item.target === reference) ?? [];
+    if (product.source?.contributions && matches.length !== 1) throw new Error('Contribution identity envelope does not match snapshot');
+    const prior = matches[0];
+    const priorMeta = prior?.nodeMetadata;
+    const priorData = priorMeta?.data as Record<string, unknown> | undefined;
+    const oldTarget = priorData?.to as Record<string, unknown> | undefined;
+    if (prior && (priorMeta?.ledger_id !== 'product' || priorMeta?.resource_type !== 'product-contribution' || priorMeta?.schema_version !== '1.0.0' || !priorData || priorData.type !== 'contributes-to' || !oldTarget || oldTarget.tenant !== target.tenant || oldTarget.ledger !== target.ledger || oldTarget.id !== target.id)) throw new Error('Invalid contribution identity envelope');
+    const id = prior?.id ?? `product-contribution:${createHash('sha256').update(JSON.stringify([from, target, 'contributes-to'])).digest('hex')}`;
+    if (nodes.some((item) => item.payload.node_id === id)) throw new Error('Duplicate Organisation Goal reference');
+    nodes.push({ kind: 'CreateNode', payload: { node_id: id, title: prior?.title ?? 'Product contribution', meta: { ...(priorMeta ?? {}), ledger_id: 'product', resource_type: 'product-contribution', schema_version: '1.0.0', data: { ...(priorData ?? {}), type: 'contributes-to', from, to: target, ...(!prior ? { provenance: { source: 'product-tree-exchange', reference } } : {}) } } } });
+  }
   verifyLinkCount(product.source, (root.goals ?? []).length);
   for (const [goalOrder, goal] of (root.goals ?? []).entries()) {
     rejectUnsupported(goal, false);

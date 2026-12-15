@@ -25,6 +25,7 @@ export const runtimeWriteStates = [
   'unknown',
   'retryable-error',
   'confirmed',
+  'terminal-non-effect',
   'rejected',
   'terminal-error',
 ] as const;
@@ -35,9 +36,10 @@ const legalWriteStateTransitions: Record<RuntimeWriteState, RuntimeWriteState[]>
   provisional: ['queued', 'syncing', 'rejected', 'terminal-error'],
   queued: ['syncing', 'rejected', 'terminal-error'],
   syncing: ['confirmed', 'unknown', 'rejected', 'retryable-error', 'terminal-error'],
-  unknown: ['confirmed', 'rejected'],
+  unknown: ['confirmed', 'terminal-non-effect', 'rejected'],
   'retryable-error': ['queued', 'syncing', 'rejected', 'terminal-error'],
   confirmed: [],
+  'terminal-non-effect': [],
   rejected: [],
   'terminal-error': [],
 };

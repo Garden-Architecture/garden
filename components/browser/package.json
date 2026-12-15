@@ -1,0 +1,41 @@
+{
+  "name": "garden-browser",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/ui",
+    "apps/demo"
+  ],
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "tsc --noEmit && vite build && npm run build -w @garden/demo",
+    "test": "vitest run",
+    "tauri": "tauri",
+    "desktop": "tauri dev",
+    "package": "node scripts/package.mjs",
+    "preview": "vite preview --host 127.0.0.1",
+    "format": "prettier --write src packages apps tests scripts docs",
+    "test:ui": "node scripts/verify-ui.mjs"
+  },
+  "dependencies": {
+    "@garden/ui": "*",
+    "@tauri-apps/api": "^2",
+    "react": "^19",
+    "react-dom": "^19"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.64.1",
+    "@tauri-apps/cli": "^2",
+    "@testing-library/react": "^16",
+    "@testing-library/user-event": "^14",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^4",
+    "jsdom": "^26",
+    "prettier": "^3.9.10",
+    "typescript": "^5",
+    "vite": "^6",
+    "vitest": "^4.1.12"
+  }
+}

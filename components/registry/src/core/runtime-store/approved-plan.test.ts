@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { LocalPlanStaging } from './local-plan-staging.js';
 
 import { describe, expect, it } from 'vitest';
-import { coordinateApprovedPlan, type CoordinatedRuntimeStore, type LedgerRouter } from './approved-plan.js';
+import { coordinateApprovedPlan, inspectApprovedPlan, type CoordinatedRuntimeStore, type LedgerRouter } from './approved-plan.js';
 import type { RuntimeWriteStatus } from './contracts.js';
 
 const context = { actorId: 'participant', tenantId: 'tenant', namespaceId: 'product', correlationId: 'test', capabilities: [] };
@@ -25,6 +25,19 @@ function fixture() {
   return { store, router, get calls() { return applyCalls; }, denyHistory() { historyAllowed = false; }, wrongHash() { historyHash = 'other'; } };
 }
 describe('participant-side approved plan coordination', () => {
+  it('lets an independent reader inspect an exact receipt without dispatching', async () => {
+    const f = fixture();
+    const other = { ...request, context: { ...context, actorId: 'other-participant' } };
+    expect(await inspectApprovedPlan(f.router, other)).toEqual({ state: 'confirmed', operationId: 'op:1' });
+    expect(f.calls).toBe(0);
+    f.wrongHash();
+    expect(await inspectApprovedPlan(f.router, other)).toEqual({ state: 'unknown' });
+    f.denyHistory();
+    expect(await inspectApprovedPlan(f.router, other)).toEqual({ state: 'unknown' });
+    const restricted: LedgerRouter = { async route() { return { ok: false, error: { code: 'restricted', message: 'denied', retryable: false } }; } };
+    expect(await inspectApprovedPlan(restricted, other)).toEqual({ state: 'restricted' });
+    expect(f.calls).toBe(0);
+  });
   it('reconciles a lost response through Ledger history without repeating the effect', async () => {
     const f = fixture();
     expect(await coordinateApprovedPlan(f.store, f.router, request)).toEqual({ state: 'confirmed', stagingId: 'staged:1', operationId: 'op:1' });
@@ -69,6 +82,25 @@ it('retains an uncertain attempt across participant restarts and allows only one
     readable = false;
     expect(await coordinateApprovedPlan(store(), router, request)).toEqual(first);
     expect(effects).toBe(1);
+
+    const recovered = new LocalPlanStaging(directory, 'participant:three');
+    const item = await recovered.appendEvent({ type: 'approved-plan', status: 'provisional', ledgerId: 'product', idempotencyKey: 'plan:stale', payload: { plan_id: 'plan:stale', plan_hash: 'hash:stale' } });
+    expect(await recovered.beginAttempt(item.id)).toBe(true);
+    const proof = { tenant: 'tenant', ledger: 'product', plan_id: 'plan:stale', plan_hash: 'hash:stale', state: 'stale-non-effect', basis: 3, position: 4 };
+    await expect(recovered.reconcileStale(item.id, 'other-tenant', async () => proof)).rejects.toThrow('Unverified');
+    await expect(recovered.reconcileStale(item.id, 'tenant', async () => ({ ...proof, position: 3 }))).rejects.toThrow();
+    await recovered.reconcileStale(item.id, 'tenant', async () => proof);
+    expect(await new LocalPlanStaging(directory, 'participant:three').getWriteStatus(item.id)).toMatchObject({ state: 'terminal-non-effect' });
+    await expect(recovered.reconcile(item.id, async () => ({ id: 'op:conflict', plan_id: 'plan:stale', plan_hash: 'hash:stale' }))).rejects.toThrow('Conflicting');
+
+    const race = await recovered.appendEvent({ type: 'approved-plan', status: 'provisional', ledgerId: 'product', idempotencyKey: 'plan:race', payload: { plan_id: 'plan:race', plan_hash: 'hash:race' } });
+    expect(await recovered.beginAttempt(race.id)).toBe(true);
+    const competing = await Promise.allSettled([
+      recovered.reconcileStale(race.id, 'tenant', async () => ({ ...proof, plan_id: 'plan:race', plan_hash: 'hash:race' })),
+      recovered.reconcile(race.id, async () => ({ id: 'op:race', plan_id: 'plan:race', plan_hash: 'hash:race' })),
+    ]);
+    expect(competing.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(competing.filter((result) => result.status === 'rejected')).toHaveLength(1);
   } finally {
     const info = await lstat(directory);
     if (!info.isDirectory() || info.isSymbolicLink() || info.uid !== process.getuid?.() || await realpath(directory) !== directory || await readFile(marker, 'utf8') !== request.planId) {

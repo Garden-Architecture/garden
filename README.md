@@ -1,30 +1,43 @@
-# Garden Architecture — Developer Preview 0.1
+# Garden Architecture — Developer Preview
 
-Garden Architecture is an open architecture for coherent, evolving organisations in which people and software participate through shared context, governed change and durable organisational memory.
+Garden Architecture is an open architecture for durable, contextual and governed participation by people and software. It explores a **post-agentic** approach: intelligence and tools can change while people and organisations retain their knowledge, continuity and authority.
 
-It provides architectural foundations for a post-agentic approach to computing, in which intelligence can change without losing organisational knowledge, continuity or authority.
+This repository contains an experimental reference implementation and demonstrations. It is being developed using Garden Architecture itself, a practice called *Garden Inception*. The architecture does not require Go, this repository, a particular Runtime representation or a particular provider. Independent implementations are welcome.
 
-This repository contains the experimental reference implementation of Garden Architecture.
+This is a developer preview, not a production system or a claim of full architectural conformance. Examples use synthetic data. No operational Garden, credentials or private Product knowledge are included.
 
-Garden Architecture is itself being developed using Garden Architecture — a practice we call **Garden Inception**.
+## Start here
 
-Developer Preview 0.1 invites developers to explore the implementation, understand its architectural boundaries and contribute to its evolution. It is not yet intended for production use.
+- [Garden Architecture](https://businessgardening.com/docs/garden-architecture/) and its [Ledger / Kernel Standard](https://businessgardening.com/docs/ledger-kernel/) describe the architecture and authoritative change.
+- The [Product Tree Standard](https://businessgardening.com/docs/product-tree/) describes portable Product knowledge.
+- [Contributing](CONTRIBUTING.md), [security reporting](SECURITY.md), [provenance](docs/provenance/) and [release notes](RELEASE_NOTES.md) explain the source and its current limits.
 
-## Published architecture and standards
+## Components
 
-- [Garden Architecture specification](https://businessgardening.com/docs/garden-architecture/download.md)
-- [Ledger Kernel standard](https://businessgardening.com/docs/ledger-kernel/download.md)
-- [Product Tree standard](https://businessgardening.com/docs/product-tree/download.md)
+- **Kernel and Ledgers** provide generic planning, validation, concurrency and authoritative recording, with independently governed domain meaning and history.
+- **Garden Gate** evaluates authority and conditions for consequential actions; its lifecycle interface and recovery policies are bounded experiments.
+- **Runtime Store** assembles working context, tracks interests and provisional work, and reconciles results. Its partial, progressive acquisition is not a complete Ledger replica or an authority.
+- **Core and Coherence** coordinate participation and evaluate implications; findings do not grant authority.
+- **Garden Browser** is a Tauri, React and TypeScript native shell. Its independent [shared UI library](components/browser/packages/ui/) and **Garden Studio** demonstrator provide Session and Arrangement components. **Garden Explorer** demonstrates a compact Session perspective for Product knowledge through an authenticated Runtime. The layered Organisation Explorer and Organisation Ledger are experimental; live Organisation Goal integration is not included in this preview.
 
-These links refer to the published documents. Architectural decisions and implementation work in this repository can reflect subsequent development and do not by themselves constitute a published revision of those specifications.
+The repository also contains bounded experiments in cross-Ledger composition, qualified relationship records and Product Tree exchange. Sources retain independent identities and positions; demonstrations do not imply atomic transactions across Ledgers or general interoperability. Some paths require explicit service configuration, credentials and authority, and the onboarding of an Organisation authority is not included here.
 
-## What is included
+## Try the Browser and Studio
 
-The source contains a Go Ledger/Kernel, Product validation, authority and Gate mechanisms, a TypeScript registry and participant client, synthetic fixtures, and architectural decisions. Container and Compose definitions are source for local synthetic testing; this preview does not distribute container images, compiled packages or a hosted service. The actual Product context, Garden data, credentials, private keys and private Git history are not included.
+On macOS, install Node.js 22 or later, npm, Rust and Xcode command-line tools. Linux also requires the [Tauri 2 system prerequisites](https://v2.tauri.app/start/prerequisites/). From a fresh checkout:
 
-## Build and run synthetic verification
+```sh
+npm ci --prefix components/browser
+npm test --prefix components/browser
+npm run build --prefix components/browser
+npm run desktop --prefix components/browser
+```
 
-Use a clean, disposable development environment with Go 1.25, Node.js 26, Python 3, Docker and Docker Compose. The full verification also requires `age` and `age-keygen`. Docker must point to a development daemon, not a production or operational Garden. The scripts use uniquely identified synthetic resources; inspect their cleanup and local daemon configuration before running them.
+Open **Garden Studio** from the Browser launcher to explore the demonstrator. It uses simulated data and does not need a Garden service. See [Browser instructions](components/browser/README.md) for the native build and the limits of Explorer configuration.
+
+## Build and verify the foundation
+
+Use Go 1.25, Node.js, Python 3, Docker and Docker Compose in a disposable development environment. Full verification additionally requires `age` and `age-keygen`; Docker must point to a development daemon, never an operational Garden. Scripts create and clean up identified synthetic resources.
 
 ```sh
 npm ci --prefix components/registry
@@ -35,25 +48,12 @@ python3 -m unittest discover -s tests
 ./scripts/verify.sh
 ```
 
-`verify.sh` runs the combined checks, including disposable PostgreSQL integration, identity-reference composition and a synthetic Garden with a separate recovery database. It requires network access to obtain pinned packages or container images when they are not cached. The standalone TypeScript suite may skip integration cases that the PostgreSQL harness runs. Report actual passes, failures and skips; do not substitute unit tests for integration evidence. See [the synthetic demonstration](docs/synthetic-demo.md) and [development storage](docs/development-storage.md).
+The standalone TypeScript suite skips service-dependent cases. The full script uses disposable PostgreSQL and a separate recovery database; see [synthetic demonstration](docs/synthetic-demo.md), [deployment notes](docs/deployment-reference.md) and [development storage](docs/development-storage.md). Network access may be needed for locked dependencies or container images.
 
-For an additional independently managed synthetic Ledger and participant composition:
+## Contribute
 
-```sh
-./scripts/verify-separate-composition.sh
-```
+Useful areas for independent work include Kernel and Ledger conformance, alternative Runtime implementations, domain semantics, disclosure and delegated authority, continuity and recovery, cross-host interoperability, accessible UI components and repeatable performance testing. Please use synthetic fixtures and distinguish verified behaviour from intended architecture.
 
-The scripts use synthetic credentials and data. Never point them at an actual Garden or reuse real secrets in fixtures.
+## Licence and attribution
 
-## Limitations
-
-- The local owner profile uses a project-specific credential mechanism. OIDC/DPoP integration and the self-hosted identity reference have synthetic test coverage; they do not establish a production identity provider or hosted service.
-- Service, database and host administrators retain privileged access. Product read authority is Ledger-wide, not per-Material. Recovery demonstrated in local synthetic environments does not establish loss-of-host or off-host recovery.
-- The participant and Ledger can be deployed independently in principle; the supplied examples do not establish full cross-host operation, availability, isolation or production hardening.
-- The Product, Work, Content and other domain implementations and the full Appendix C/F1 acceptance criteria remain incomplete. A passing demonstration is evidence of the exercised behaviour only.
-
-See [deployment notes](docs/deployment-reference.md), [architectural decisions](docs/decisions), [conformance notes](docs/conformance), and [provenance](docs/provenance). Consult [CONTRIBUTING.md](CONTRIBUTING.md) before proposing changes. Do not include sensitive data in public reports.
-
-## Licence
-
-Garden Architecture is distributed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE), [third-party notices](THIRD_PARTY_NOTICES.md) and [provenance](docs/provenance/) for attribution and retained licence information.
+Garden Architecture is distributed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE), [third-party notices](THIRD_PARTY_NOTICES.md) and [provenance](docs/provenance/). Included Lexend fonts retain their SIL Open Font License notices in the shared UI package.

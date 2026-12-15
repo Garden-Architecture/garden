@@ -5,6 +5,7 @@ package gardengate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -33,6 +34,8 @@ type Gate struct {
 	Now       func() time.Time
 }
 
+var ErrGateDenied = errors.New("gate denied")
+
 // Authorize checks the exact approved plan and re-evaluates execution authority.
 // The supplied sources must authenticate identities and consult the real owning
 // authority; untrusted caller-supplied claims are not authority evidence.
@@ -41,24 +44,24 @@ func (g Gate) Authorize(ctx context.Context, req kernel.ApplyRequest, plan domai
 		return fmt.Errorf("authority unavailable")
 	}
 	if req.ResolutionID == "" || req.ActorID == "" {
-		return fmt.Errorf("approval and executor required")
+		return fmt.Errorf("%w: approval and executor required", ErrGateDenied)
 	}
 	a, err := g.Approvals.ResolveApproval(ctx, req.ResolutionID)
 	if err != nil {
 		return fmt.Errorf("approval unavailable: %w", err)
 	}
 	if !a.Approved || a.ID != req.ResolutionID || a.PlanID != plan.ID || a.PlanHash != plan.Hash || a.PlanHash != req.PlanHash || a.Executor != req.ActorID || a.Approver == "" || a.AuthorityVersion == "" {
-		return fmt.Errorf("approval does not bind this action")
+		return fmt.Errorf("%w: approval does not bind this action", ErrGateDenied)
 	}
 	if a.ExpiresAt.IsZero() || !g.Now().Before(a.ExpiresAt) {
-		return fmt.Errorf("approval expired")
+		return fmt.Errorf("%w: approval expired", ErrGateDenied)
 	}
 	allowed, err := g.Authority.CheckExecution(ctx, req.ActorID, a.AuthorityVersion, plan)
 	if err != nil {
 		return fmt.Errorf("authority unavailable: %w", err)
 	}
 	if !allowed {
-		return fmt.Errorf("execution authority denied")
+		return fmt.Errorf("%w: execution authority denied", ErrGateDenied)
 	}
 	return nil
 }

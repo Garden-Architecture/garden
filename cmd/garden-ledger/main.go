@@ -22,11 +22,14 @@ import (
 	"garden.local/architecture/internal/domain"
 	"garden.local/architecture/internal/gardengate"
 	"garden.local/architecture/internal/governance"
+	"garden.local/architecture/internal/history"
 	"garden.local/architecture/internal/kernel"
 	"garden.local/architecture/internal/ledgeridentity"
+	"garden.local/architecture/internal/organisationledger"
 	"garden.local/architecture/internal/planner"
 	"garden.local/architecture/internal/policy"
 	"garden.local/architecture/internal/productledger"
+	"garden.local/architecture/internal/servicelifecycle"
 	"garden.local/architecture/internal/store"
 )
 
@@ -177,10 +180,20 @@ func run() error {
 		if err := ledgeridentity.Require(context.Background(), target, ledgeridentity.Identity{Tenant: tenant, Ledger: ledgerID, Validator: productledger.ValidatorID}); err != nil {
 			return err
 		}
-		if err := ledgeridentity.RequireActiveValidator(context.Background(), target, productledger.ValidatorID, productledger.LegacyVersionValidatorID, productledger.VersionValidatorID, productledger.SelectedVersionValidatorID); err != nil {
+		if err := ledgeridentity.RequireActiveValidator(context.Background(), target, productledger.ValidatorID, productledger.LegacyVersionValidatorID, productledger.VersionValidatorID, productledger.SelectedVersionValidatorID, productledger.ContributionValidatorID); err != nil {
 			return err
 		}
-		svc = kernel.NewServiceWithValidators(target, planner.NewPlanner(target, planner.NewExpander(), planner.NewHasher()), policy.NewEngine(), gate.Authorize, map[string]kernel.ValidateEffect{productledger.ValidatorID: productledger.ValidateEffect, productledger.LegacyVersionValidatorID: productledger.ValidateLegacyVersionedEffect, productledger.VersionValidatorID: productledger.ValidateVersionedEffect, productledger.SelectedVersionValidatorID: productledger.ValidateSelectedVersionEffect})
+		svc = kernel.NewServiceWithValidators(target, planner.NewPlanner(target, planner.NewExpander(), planner.NewHasher()), policy.NewEngine(), gate.Authorize, map[string]kernel.ValidateEffect{productledger.ValidatorID: productledger.ValidateEffect, productledger.LegacyVersionValidatorID: productledger.ValidateLegacyVersionedEffect, productledger.VersionValidatorID: productledger.ValidateVersionedEffect, productledger.SelectedVersionValidatorID: productledger.ValidateSelectedVersionEffect, productledger.ContributionValidatorID: productledger.ContributionValidator(tenant)})
+	} else if ledgerID == "organisation" {
+		// Organisation is a separate authority: fail closed unless this store
+		// was explicitly established with the matching durable domain binding.
+		if err := ledgeridentity.Require(context.Background(), target, ledgeridentity.Identity{Tenant: tenant, Ledger: ledgerID, Validator: organisationledger.ValidatorID}); err != nil {
+			return err
+		}
+		if err := ledgeridentity.RequireActiveValidator(context.Background(), target, organisationledger.ValidatorID); err != nil {
+			return err
+		}
+		svc = kernel.NewServiceWithValidators(target, planner.NewPlanner(target, planner.NewExpander(), planner.NewHasher()), policy.NewEngine(), gate.Authorize, map[string]kernel.ValidateEffect{organisationledger.ValidatorID: organisationledger.Validator(tenant)})
 	} else {
 		svc = kernel.NewService(target, planner.NewPlanner(target, planner.NewExpander(), planner.NewHasher()), policy.NewEngine(), gate.Authorize)
 	}
@@ -233,6 +246,28 @@ func run() error {
 		baseMux.Handle("/v1/auth/participant-challenge", api.ParticipantChallenge{Challenges: challenges})
 	}
 	ledgerAPI := api.Server{Verifier: apiAuthenticator, Ledgers: map[string]api.Ledger{ledgerID: {Service: svc, Store: target, Tenant: tenant}}, MaterialRoot: os.Getenv("GARDEN_MATERIAL_DIR")}
+	contextDiscovery, err := binaryEnv("GARDEN_CONTEXT_DISCOVERY")
+	if err != nil {
+		return err
+	}
+	if contextDiscovery {
+		if ledgerID != "product" && ledgerID != "organisation" {
+			return fmt.Errorf("context discovery requires Product or Organisation Ledger")
+		}
+		ledgerAPI.ContextHistory = &history.ContextService{Tenant: tenant, Ledger: ledgerID, Store: target, Authorize: func(ctx context.Context, p auth.Principal, authority, purpose, root, selector string) (bool, error) {
+			if purpose != "organisation-navigation" {
+				return false, nil
+			}
+			if ledgerID == "product" && root != "catalog:product" && root != "catalog:product-contribution" {
+				return false, nil
+			}
+			if ledgerID == "organisation" && root != "catalog:organisation-goal" && root != "catalog:relationship" {
+				return false, nil
+			}
+			// Observe grants here are Ledger-wide: this is not record-level disclosure.
+			return governance.CheckGrant(ctx, people, authority, p.Participant, "observe", ledgerID, time.Now())
+		}}
+	}
 	if connectionRequired {
 		ledgerAPI.CheckConnection = func(ctx context.Context, p auth.Principal, id, target, purpose, action string) error {
 			_, err := governance.CheckConnection(ctx, people, p, id, target, purpose, action, time.Now())
@@ -354,7 +389,8 @@ func run() error {
 	if tlsConfig != nil {
 		listener = tls.NewListener(listener, tlsConfig)
 	}
-	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
+	drain := servicelifecycle.NewDrain(handler)
+	server := &http.Server{Handler: drain, ReadHeaderTimeout: 5 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	done := make(chan error, 1)
@@ -362,9 +398,20 @@ func run() error {
 	fmt.Printf("listening %s\n", listener.Addr().String())
 	select {
 	case <-ctx.Done():
+		// Close admission before stopping the listener. This controls only this
+		// process; other services and database writers require separate fencing.
+		drain.Begin()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		return server.Shutdown(shutdown)
+		if err := server.Shutdown(shutdown); err != nil {
+			_ = server.Close()
+			return fmt.Errorf("shutdown incomplete; outstanding outcomes remain unknown: %w", err)
+		}
+		if err := drain.Wait(shutdown); err != nil {
+			return fmt.Errorf("drain incomplete; outstanding outcomes remain unknown: %w", err)
+		}
+		fmt.Println("service drain complete; reconcile any interrupted outcomes")
+		return nil
 	case err = <-done:
 		if err == http.ErrServerClosed {
 			return nil

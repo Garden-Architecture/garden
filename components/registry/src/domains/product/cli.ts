@@ -7,7 +7,7 @@ import { auditInitialIntents, prepareInitialLoad } from './identity-audit.js';
 import { readFile, stat } from 'node:fs/promises';
 import { sessionContext } from './session.js';
 import { LocalPlanStaging } from '../../core/runtime-store/local-plan-staging.js';
-import { coordinateApprovedPlan } from '../../core/runtime-store/approved-plan.js';
+import { coordinateApprovedPlan, inspectApprovedPlan } from '../../core/runtime-store/approved-plan.js';
 import { WorkItemDrafts } from './work-item-draft.js';
 import { ParticipantRuntime } from './participant-runtime.js';
 import { createDPoPKey, OAuthDPoPClient } from './oauth-dpop.js';
@@ -70,7 +70,8 @@ async function main(): Promise<void> {
   if (command === 'tree' && (args.length === 1 || args.length === 2)) {
     const position = args[1] === undefined ? undefined : Number(args[1]);
     if (args[1] !== undefined && !/^(0|[1-9][0-9]*)$/.test(args[1])) throw new Error('Invalid recorded position');
-    value = await exportProductTree(registry, context, args[0]!, position);
+    const observe = process.env.GARDEN_PRODUCT_OBSERVE_GRANT;
+    value = await exportProductTree(registry, context, args[0]!, position, observe ? {authority:observe,purpose:'organisation-navigation'} : undefined);
   } else if (command === 'session' && (args.length === 1 || args.length === 2)) {
     value = sessionContext(await exportProductTree(registry, context, args[0]!), args[1]);
   } else if (command === 'runtime-refresh' && (args.length === 1 || args.length === 2)) {
@@ -96,6 +97,8 @@ async function main(): Promise<void> {
     if (!version || !Number.isSafeInteger(version.data.basisPosition) || Number(version.data.basisPosition) < 0) throw new Error('Product Tree Version unavailable');
     const historical = await exportProductTree(registry, context, args[0]!, Number(version.data.basisPosition));
     value = { version, position: historical.position, snapshot: historical.snapshot };
+  } else if (command === 'inspect-receipt' && args.length === 2) {
+    value = await inspectApprovedPlan(registry, { ledgerId: 'product', planId: args[0]!, planHash: args[1]!, context });
   } else if (command === 'node' && args.length === 1) {
     value = unwrap(await ledger().read({ id: args[0] }, context));
   } else if (command === 'material-stage' && args.length === 1) {
@@ -113,6 +116,24 @@ async function main(): Promise<void> {
     const parsed: unknown = JSON.parse(input);
     const active = ledger();
     value = command === 'plan' ? unwrap(await active.plan(parsed, context)) : command === 'identity-audit' ? unwrap(await active.auditIdentities(parsed)) : command === 'identity-audit-plan' ? await auditInitialIntents(active, parsed, tenant) : await prepareInitialLoad(active, parsed, context);
+  } else if (command === 'runtime-reconcile-outcome' && args.length === 5) {
+    const [planId, planHash, actor, grant, purpose] = args as [string, string, string, string, string];
+    const stateDirectory = process.env.GARDEN_PARTICIPANT_STATE_DIR;
+    if (!stateDirectory || !context.actorId) throw new Error('Participant state directory and cache identity are required');
+    const partition = JSON.stringify([tenant, context.namespaceId, context.actorId, base, process.env.GARDEN_CONNECTION_ID, process.env.GARDEN_CONNECTION_PURPOSE, process.env.GARDEN_PARTICIPANT_AUTH ?? 'legacy', process.env.GARDEN_OIDC_ISSUER, process.env.GARDEN_OIDC_CLIENT_ID]);
+    const staging = new LocalPlanStaging(stateDirectory, partition);
+    const id = staging.stagedId('product', planId);
+    if (!await staging.getWriteStatus(id)) throw new Error('Local provisional attempt unavailable');
+    const response = await ledger().planOutcome({ Actor: actor, Tenant: tenant, Action: 'reconcile', Target: 'product', Purpose: purpose, PlanID: planId, PlanHash: planHash, Authority: grant });
+    if (!response.ok) {
+      value = { state: response.error.code === 'restricted' ? 'restricted' : 'unknown', stagingId: id };
+    } else {
+      const outcome = response.value as { tenant?: unknown; ledger?: unknown; plan_id?: unknown; plan_hash?: unknown; state?: unknown; operation?: unknown };
+      const matching = outcome?.tenant === tenant && outcome.ledger === 'product' && outcome.plan_id === planId && outcome.plan_hash === planHash;
+      if (matching && outcome.state === 'committed') await staging.reconcile(id, async () => outcome.operation);
+      else if (matching && outcome.state === 'stale-non-effect') await staging.reconcileStale(id, tenant, async () => response.value);
+      value = matching && (outcome.state === 'committed' || outcome.state === 'stale-non-effect') ? await staging.getWriteStatus(id) : { state: 'unknown', stagingId: id };
+    }
   } else if (command === 'runtime-apply' && args.length === 3) {
     const [planId, planHash, approvalId] = args as [string, string, string];
     const stateDirectory = process.env.GARDEN_PARTICIPANT_STATE_DIR;
@@ -129,7 +150,7 @@ async function main(): Promise<void> {
     value = unwrap(await ledger().apply({ plan_id: args[0], plan_hash: args[1], approval_id: args[2] }, context));
   } else if (command === 'history' && args.length === 1) {
     value = unwrap(await ledger().history({ plan_id: args[0] }, context));
-  } else throw new Error('Usage: session <product> [work-item] | runtime-refresh <product> [work-item] | runtime-show <product> [work-item] | runtime-draft <product> <work-item> (description on stdin) | runtime-draft-plan <product> <work-item> <draft> [reviewed-position] | tree <product> [position] | tree-version <product> <version> | node <id> | material-stage <file> | material-content <id> | plan, identity-audit, identity-audit-plan or prepare-initial-load (JSON on stdin) | runtime-apply <plan> <hash> <authorization> | apply <plan> <hash> <authorization> | history <plan>');
+  } else throw new Error('Usage: session <product> [work-item] | runtime-refresh <product> [work-item] | runtime-show <product> [work-item] | runtime-draft <product> <work-item> (description on stdin) | runtime-draft-plan <product> <work-item> <draft> [reviewed-position] | tree <product> [position] | tree-version <product> <version> | node <id> | inspect-receipt <plan> <hash> | runtime-reconcile-outcome <plan> <hash> <actor> <observe-grant> <purpose> | material-stage <file> | material-content <id> | plan, identity-audit, identity-audit-plan or prepare-initial-load (JSON on stdin) | runtime-apply <plan> <hash> <authorization> | apply <plan> <hash> <authorization> | history <plan>');
   process.stdout.write(JSON.stringify(value) + '\n');
 }
 main().catch((error: unknown) => { process.stderr.write((error instanceof Error ? error.message : 'Product request failed') + '\n'); process.exitCode = 1; });

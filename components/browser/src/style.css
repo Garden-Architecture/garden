@@ -1,0 +1,385 @@
+html,
+body,
+#root {
+  height: 100%;
+  overflow: hidden;
+}
+.browser {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--background);
+}
+.chrome {
+  height: 48px;
+  flex-shrink: 0;
+  padding: 6px 10px;
+  gap: 8px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.brand {
+  color: var(--text);
+  font-size: 29px;
+  margin: 0 16px 0 8px;
+}
+.tabs {
+  display: flex;
+  gap: 5px;
+  flex: 1;
+  overflow-x: auto;
+  height: 35px;
+  scrollbar-width: none;
+}
+.tab {
+  display: flex;
+  background: var(--surface);
+  border-radius: 3px;
+  min-width: 125px;
+  max-width: 250px;
+  border: 1px solid transparent;
+}
+.tab.active {
+  background: var(--selected);
+  border-color: var(--strong);
+}
+.tab > button {
+  border: 0;
+  background: transparent;
+  padding: 5px 8px;
+  font-size: 11px;
+}
+.tab > button:first-child {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  flex: 1;
+}
+.tab > button:first-child span:last-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tab > button:last-child {
+  color: var(--muted);
+}
+.chrome > button {
+  padding: 5px 9px;
+  border: 0;
+  background: transparent;
+}
+.toolbar {
+  height: 52px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  padding: 8px 15px;
+  gap: 5px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.toolbar > button {
+  border: 0;
+  background: transparent;
+  padding: 5px 9px;
+  font-size: 19px;
+}
+.toolbar form {
+  display: flex;
+  flex: 1;
+  margin-left: 9px;
+  background: var(--background);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  height: 34px;
+}
+.toolbar form input {
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+  padding: 7px;
+}
+.toolbar .origin-button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+}
+.local-label {
+  font-size: 9px;
+  letter-spacing: 1.5px;
+  color: var(--muted);
+  padding: 0 18px;
+}
+.content {
+  flex: 1;
+  overflow: auto;
+  position: relative;
+}
+.new-surface {
+  max-width: 850px;
+  margin: 65px auto 25px;
+  padding: 20px 30px;
+  text-align: center;
+}
+.garden-mark {
+  font-size: 68px;
+  color: var(--strong);
+  margin-bottom: 24px;
+}
+.eyebrow {
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 2.5px;
+}
+.new-surface h1 {
+  font-size: 30px;
+  letter-spacing: -1.2px;
+  font-weight: 450;
+  margin: 18px 0 15px;
+}
+.subtitle {
+  color: var(--muted);
+  font-size: 14px;
+}
+.search-box {
+  display: flex;
+  align-items: center;
+  padding: 8px 10px 8px 20px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: none;
+  border-radius: 4px;
+  gap: 15px;
+  margin: 35px 0 55px;
+}
+.search-box > span {
+  font-size: 25px;
+  color: var(--muted);
+}
+.search-box input {
+  background: transparent;
+  border: 0;
+  font-size: 14px;
+}
+.search-box button {
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text);
+}
+.destinations {
+  text-align: left;
+}
+.destinations header {
+  margin-bottom: 16px;
+}
+.destinations h2 {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.destinations header button {
+  font-size: 11px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+.app-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.app-card {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  padding: 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  min-height: 90px;
+  text-align: left;
+  gap: 8px;
+}
+.app-card strong {
+  font-size: 14px;
+  font-weight: 500;
+}
+.app-card small {
+  font-size: 11px;
+}
+.app-icon {
+  font-size: 24px;
+  color: var(--text);
+  margin-bottom: 3px;
+}
+.card-arrow {
+  position: absolute;
+  right: 18px;
+  top: 18px;
+  color: var(--muted);
+}
+.registry-note {
+  color: var(--muted);
+  font-size: 10px;
+  margin: 15px 0;
+}
+.new-footer {
+  display: flex;
+  justify-content: center;
+  gap: 25px;
+  margin-top: 55px;
+  color: var(--muted);
+  font-size: 10px;
+}
+.status-bar {
+  height: 28px;
+  flex-shrink: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 0 16px;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  font-size: 10px;
+  color: var(--muted);
+}
+.status-bar span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.status-bar span:last-child {
+  white-space: nowrap;
+}
+.page-error,
+.preview-warning {
+  margin: 40px;
+  padding: 25px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--surface);
+}
+.settings-note {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.7;
+}
+.tool-backdrop {
+  top: 100px;
+  bottom: 28px;
+}
+@media (max-height: 800px) {
+  .new-surface {
+    margin-top: 20px;
+  }
+  .garden-mark {
+    font-size: 45px;
+    margin-bottom: 15px;
+  }
+  .search-box {
+    margin: 25px 0 30px;
+  }
+  .new-footer {
+    margin-top: 25px;
+  }
+}
+@media (max-width: 900px) {
+  .local-label {
+    display: none;
+  }
+  .new-footer {
+    gap: 12px;
+  }
+  .new-surface h1 {
+    font-size: 30px;
+  }
+}
+.garden-product-surface { padding: 24px 30px; }
+.garden-explorer { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin-top: 16px; }
+.garden-tree, .garden-detail { max-height: calc(100vh - 230px); overflow: auto; min-width: 0; }
+.garden-tree ul { list-style: none; padding-left: 14px; margin: 6px 0; }
+.garden-tree > ul { padding-left: 0; }
+.garden-tree li { margin: 5px 0; }
+.garden-tree button { text-align: left; }
+.garden-detail { border-left: 1px solid #ddd; padding-left: 16px; overflow-wrap: anywhere; }
+@media (max-width: 700px) { .garden-explorer { grid-template-columns: 1fr; } .garden-detail { border-left: 0; padding-left: 0; } }
+/* Product Session uses the Studio's compact workspace and shared UI controls. */
+.garden-product-surface { height: 100%; padding: 0; overflow: hidden; }
+.product-session { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--background); }
+.product-session-header { min-height: 46px; padding: 6px 12px; gap: 14px; border-bottom: 1px solid var(--line); }
+.product-identity, .product-actions, .product-choice { display: flex; align-items: center; gap: 8px; }
+.product-identity h1 { margin: 0; font-size: 15px; font-weight: 600; white-space: nowrap; }
+.product-identity span { color: var(--muted); font-size: 11px; border-left: 1px solid var(--line); padding-left: 8px; }
+.product-choice { font-size: 11px; margin-left: auto; white-space: nowrap; }
+.product-choice select { width: 190px; min-height: 27px; }
+.product-actions button { font-size: 11px; }
+.product-session-note { padding: 5px 12px; border-bottom: 1px solid var(--line); background: var(--surface); color: var(--muted); font-size: 10px; }
+.product-workspace { display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.product-library { flex-shrink: 0; display: flex; flex-direction: column; overflow-y: auto; background: var(--surface); border-right: 1px solid var(--line); }
+.product-library > header { min-height: 35px; padding: 3px 10px; border-bottom: 1px solid var(--line); }
+.product-library > div { padding: 8px; min-height: 0; overflow-y: auto; }
+.product-library .item { background: transparent; }
+.product-library .item.selected { background: var(--selected); }
+.product-hint, .product-state { color: var(--muted); font-size: 11px; margin: 8px 10px; }
+.product-canvas { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.product-session-heading { min-height: 34px; padding: 4px 10px; display: flex; gap: 14px; align-items: center; color: var(--muted); font-size: 10px; background: var(--surface); }
+.product-session-heading strong { color: var(--text); font-size: 12px; }
+.product-canvas > .channels { flex: 1; }
+.product-inspector { flex-shrink: 0; overflow-y: auto; padding: 10px 12px; border-left: 1px solid var(--line); background: var(--background); }
+.product-inspector > header, .product-detail > header { border-bottom: 1px solid var(--line); padding-bottom: 7px; }
+.product-inspector > header button, .product-detail > header button { border: 0; min-height: 22px; padding: 0 5px; }
+.product-inspector h2 { overflow-wrap: anywhere; }
+.product-detail { flex-shrink: 0; overflow: auto; padding: 8px 12px; background: var(--background); }
+.product-detail-content { padding-top: 8px; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.product-detail-content p { margin-bottom: 8px; }
+@media (max-width: 800px) { .product-identity span { display: none; } .product-choice select { width: 150px; } .product-session-header { gap: 5px; } }
+
+/* Session shell proportions follow the reusable instrument surfaces. */
+.product-session-header { background: #d3d7cf; border-bottom-color: #adb5aa; }
+.product-identity h1 { font-family: "Lexend Giga", sans-serif; font-size: 12px; letter-spacing: -.03em; }
+.product-identity span { color: #485449; text-transform: uppercase; font-size: 9px; letter-spacing: .08em; }
+.product-session-note { background: #e7e9e3; color: #536055; padding: 4px 12px; }
+.product-session-heading { background: #d7dbd4; border-bottom: 1px solid #b7beb5; }
+.product-session-heading strong { font-family: "Lexend Giga", sans-serif; font-size: 10px; }
+.product-library, .product-inspector { background: #e8eae4; }
+.product-inspector h2 { margin: 7px 0 11px; font-size: 13px; line-height: 1.35; }
+.product-inspector .product-state { margin: 10px 0 4px; font-size: 9px; letter-spacing: .08em; font-weight: 600; }
+.inspector-identity { font-size: 10px; color: #626b61; margin: 0 0 12px; }
+.product-inspector .semantic-section { padding-top: 8px; border-top: 1px solid #c9cfc6; }
+.product-detail { background: #f4f4f0; }
+.product-detail-content { display: flex; align-items: flex-start; gap: 25px; }
+.product-detail-content .semantic-section { flex: 1 1 240px; min-width: 180px; max-width: 440px; }
+.product-detail-content .semantic-section + .semantic-section { border-left: 1px solid #d0d5ce; padding-left: 18px; }
+.product-detail-content .semantic-section ul { padding-left: 17px; }
+
+/* Explorer instrument layout: dimensions in logical CSS pixels. */
+.product-session-header { height:48px; min-height:48px; max-height:48px; background:#E0E0E0; border-color:#A0A0A0; }
+.product-identity h1 { font-size:20px; color:#181818; }
+.product-identity span { color:#555555; }
+.product-session-note { height:28px; min-height:28px; background:#F2F2F2; color:#555555; padding:6px 12px; }
+.product-session-heading { background:#E0E0E0; border-color:#C8C8C8; }
+.product-session-heading strong { font-family:"Lexend",sans-serif; font-size:12px; }
+.product-library, .product-inspector { background:#F2F2F2; }
+.product-library h2, .product-inspector header h2, .product-detail header h2 { font-size:15px; }
+.product-inspector h2 { color:#181818; }
+.product-inspector .product-state, .inspector-identity { color:#777777; font-size:11px; }
+.product-inspector .semantic-section { border-color:#C8C8C8; }
+.product-detail { background:#FAFAFA; }
+.product-detail-content { display:grid; grid-template-columns:minmax(0,55fr) minmax(0,20fr) minmax(0,25fr); gap:18px; }
+.product-detail-content > div { min-width:0; }
+.product-detail-content > div + div { border-left:1px solid #C8C8C8; padding-left:14px; }
+.product-detail-content .semantic-section { min-width:0; max-width:none; border:0; padding-left:0; }
+
+.brand img { display:block; width:30px; height:30px; object-fit:contain; filter:grayscale(1); mix-blend-mode:multiply; }
+.product-detail-content .semantic-section + .semantic-section { border:0; padding-left:0; }
+.product-left-workspace { display:flex; flex-direction:column; flex:1; min-width:0; min-height:0; overflow:hidden; }
+.product-session-row { display:flex; flex:1; min-width:0; min-height:0; overflow:hidden; }
+.organisation-panel { display:flex; flex-direction:column; flex:none; min-width:0; overflow:hidden; background:#F2F2F2; border-bottom:1px solid #B0B0B0; }
+.organisation-panel > header { height:24px; min-height:24px; padding:0 6px; background:#E0E0E0; border-bottom:1px solid #C8C8C8; }
+.organisation-panel h2 { font-size:11px; font-weight:600; }
+.organisation-panel > header button { height:20px; min-height:20px; padding:0 5px; border:0; background:transparent; }
+.organisation-content { overflow:auto; min-height:0; flex:1; }
+.organisation-state { margin:0 6px 5px; font-size:10px; color:#555; }

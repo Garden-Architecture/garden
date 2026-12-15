@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { compileSnapshot } from './import-plan.js';
+import { formatQualifiedReference, parseQualifiedReference } from './qualified-reference.js';
 
 const example = () => ({ productTree: { standardVersion: '0.1', product: { type: 'Product', id: 'p', name: 'P', description: 'What', purpose: 'Why', metadata: { original: 'preserved' }, goals: [{ type: 'Goal', id: 'g', name: 'G', outcome: 'Outcome', jobs: [{ type: 'Job', id: 'j', name: 'J', jobToBeDone: 'When needed, achieve an outcome', workItems: [{ type: 'WorkItem', id: 'w1', name: 'First', description: 'A change', metadata: { status: 'planned', acceptanceEvidence: 'Evidence' } }, { type: 'WorkItem', id: 'w2', name: 'Second', description: 'Another change', relationships: [{ type: 'depends-on', target: 'w1' }] }] }] }] } } });
 
@@ -26,5 +27,18 @@ describe('provisional Product snapshot compilation', () => {
     expect(() => compileSnapshot(unsupported)).toThrow();
     const unknown = example(); unknown.productTree.product.goals[0]!.jobs[0]!.workItems[1]!.relationships![0]!.target = 'missing';
     expect(() => compileSnapshot(unknown)).toThrow('Unresolved');
+  });
+  it('compiles a qualified external Goal as a Product-owned assertion without fabricating the target', () => {
+    const source = example();
+    const target = { tenant: 'another garden', ledger: 'organisation', id: 'goal:trust/α' };
+    const reference = formatQualifiedReference(target);
+    expect(parseQualifiedReference(reference)).toEqual(target);
+    Object.assign(source.productTree.product, { organisationGoals: [reference] });
+    expect(() => compileSnapshot(source)).toThrow('Product authority');
+    const intents = compileSnapshot(source, { productTenant: 'source-garden' });
+    expect(intents.find((item) => (item.payload.meta as any)?.resource_type === 'product-contribution')).toMatchObject({ payload: { meta: { data: { type: 'contributes-to', from: { tenant: 'source-garden', ledger: 'product', id: 'p' }, to: target, provenance: { reference } } } } });
+    expect(intents.some((item) => item.payload.node_id === target.id)).toBe(false);
+    Object.assign(source.productTree.product, { organisationGoals: ['org-goal:unqualified'] });
+    expect(() => compileSnapshot(source, { productTenant: 'source-garden' })).toThrow('explicit authority mapping');
   });
 });

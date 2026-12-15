@@ -1,7 +1,5 @@
-# Source snapshot provenance
+# Source snapshot
 
-This source snapshot was assembled from source checkpoint `f99d90a8ce706a67bc72032d98825307e68bf38c`. It contains source and supporting text only; the originating private Git history and its author/committer metadata are not included. `SOURCE_MANIFEST.sha256` lists SHA-256 digests for all snapshot files except the manifest itself. A separate private review also records the manifest digest and exclusions.
+This update is a reviewed source-only change on the existing public Developer Preview history. It does not include the private development repository's history, operational Gardens, credentials, owner journals or private context. `SOURCE_MANIFEST.sha256` lists the source files in this snapshot, excluding the manifest itself.
 
-For this snapshot, owner-specific `AGENTS.md`, README and contributor instructions were replaced with public contributor guidance; release notes and licence/attribution notices were added. Three noncompiled historical Decision donor source copies were excluded and replaced with a provenance note. Four references to a development host and one account-home path in the learning log were generalized. Twenty surviving Content Ledger-derived Go files, whose bytes differ from the recorded donor-source hashes, carry modification notices. These changes do not alter the preserved private repository or donor checkouts.
-
-The retained `docs/provenance/` and decision records identify the source components, recorded donor revisions, relevant source-byte hashes and known adaptations.
+The Browser and its shared UI were recovered from an earlier implementation and integrated as source. The owner confirmed rights to publish the Browser and supplied logo under the repository's existing licence and attribution arrangements. Lexend font files retain the SIL Open Font License notices in their own directory. See `NOTICE`, `THIRD_PARTY_NOTICES.md` and `docs/provenance/` for other source attribution.

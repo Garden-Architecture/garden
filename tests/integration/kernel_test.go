@@ -3855,3 +3855,108 @@ func verifyIsolatedGovernedRecovery(t *testing.T, source *sql.DB, productDSN, pe
 		t.Fatal("restore test altered source history")
 	}
 }
+
+// Receipt lookup is an observation, not a terminal non-effect guarantee.
+func TestOperationHistoryDistinguishesAbsenceAndOutage(t *testing.T) {
+	_, dsn := database(t)
+	st, err := store.NewPostgresStore(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	svc := kernel.NewService(st, planner.NewPlanner(st, planner.NewExpander(), planner.NewHasher()), policy.NewEngine(), func(context.Context, kernel.ApplyRequest, domain.Plan) error { return nil })
+	now := time.Now().UTC()
+	key := []byte("0123456789abcdef0123456789abcdef")
+	verifier := auth.Verifier{Key: key, Issuer: "test-issuer", Audience: "garden", Now: func() time.Time { return now }}
+	principal := auth.Principal{Subject: "participant:test", Participant: "participant:test", Tenant: "tenant.test", Issuer: "test-issuer", Audience: "garden", Scopes: []string{"ledger.read:product"}, IssuedAt: now.Add(-time.Minute).Unix(), ExpiresAt: now.Add(time.Minute).Unix()}
+	plan, err := svc.Plan(context.Background(), kernel.PlanRequest{ActorID: principal.Participant, Intents: []domain.Intent{{Kind: domain.IntentCreateNode, Payload: map[string]interface{}{"node_id": "node:test", "title": "test"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	op, err := svc.Apply(context.Background(), kernel.ApplyRequest{ActorID: principal.Participant, PlanID: plan.ID, PlanHash: plan.Hash, ResolutionID: "fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(api.Server{Verifier: verifier, Ledgers: map[string]api.Ledger{"product": {Service: svc, Store: st, Tenant: "tenant.test"}}})
+	defer server.Close()
+	get := func(base, token, id string) (int, []byte) {
+		t.Helper()
+		req, e := http.NewRequest(http.MethodGet, base+"/v1/ledgers/product/operation?plan_id="+url.QueryEscape(id), nil)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, e := http.DefaultClient.Do(req)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer resp.Body.Close()
+		body, e := io.ReadAll(resp.Body)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return resp.StatusCode, body
+	}
+	token := fixtureToken(t, principal, key)
+	if status, body := get(server.URL, token, plan.ID); status != http.StatusOK || !bytes.Contains(body, []byte(op.ID)) {
+		t.Fatalf("committed history status %d body %s", status, body)
+	}
+	// A different authenticated participant can use the ordinary Product CLI
+	// to inspect the exact receipt without access to the first Runtime journal.
+	t.Run("independent participant CLI", func(t *testing.T) {
+		if _, err := os.Stat("../../components/registry/dist/domains/product/cli.js"); err != nil {
+			t.Skip("build the registry client to run this cross-language check")
+		}
+		other := principal
+		other.Subject, other.Participant = "participant:reader", "participant:reader"
+		inspect := func(reader auth.Principal, hash string) map[string]interface{} {
+			t.Helper()
+			command := exec.Command("node", "../../components/registry/dist/domains/product/cli.js", "inspect-receipt", plan.ID, hash)
+			command.Env = append(os.Environ(), "GARDEN_PRODUCT_API="+server.URL, "GARDEN_TENANT=tenant.test", "GARDEN_PARTICIPANT_TOKEN="+fixtureToken(t, reader, key))
+			out, e := command.CombinedOutput()
+			if e != nil {
+				t.Fatalf("independent inspection: %v: %s", e, out)
+			}
+			var result map[string]interface{}
+			if e := json.Unmarshal(out, &result); e != nil {
+				t.Fatalf("invalid inspection: %v: %s", e, out)
+			}
+			return result
+		}
+		if result := inspect(other, plan.Hash); result["state"] != "confirmed" || result["operationId"] != op.ID {
+			t.Fatalf("reader receipt: %v", result)
+		}
+		if result := inspect(other, "sha256:incorrect"); result["state"] != "unknown" {
+			t.Fatalf("hash mismatch: %v", result)
+		}
+		other.Scopes = []string{"ledger.plan"}
+		if result := inspect(other, plan.Hash); result["state"] != "restricted" {
+			t.Fatalf("restricted reader: %v", result)
+		}
+	})
+	if status, body := get(server.URL, token, "plan:missing"); status != http.StatusNotFound || !bytes.Contains(body, []byte(`"terminal":false`)) {
+		t.Fatalf("missing receipt status %d body %s", status, body)
+	}
+	if status, _ := get(server.URL, "", plan.ID); status != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated history returned %d", status)
+	}
+	restricted := principal
+	restricted.Scopes = []string{"ledger.plan"}
+	if status, _ := get(server.URL, fixtureToken(t, restricted, key), plan.ID); status != http.StatusForbidden {
+		t.Fatalf("restricted history returned %d", status)
+	}
+	unavailable, err := store.NewPostgresStore(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken := httptest.NewServer(api.Server{Verifier: verifier, Ledgers: map[string]api.Ledger{"product": {Service: svc, Store: unavailable, Tenant: "tenant.test"}}})
+	defer broken.Close()
+	if err = unavailable.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if status, body := get(broken.URL, token, plan.ID); status != http.StatusServiceUnavailable {
+		t.Fatalf("unavailable history status %d body %s", status, body)
+	}
+}

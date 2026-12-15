@@ -1,0 +1,1 @@
+{"browser-shell":{"identifier":"browser-shell","description":"Only the local Browser chrome receives event access. Hosted pages receive no capabilities.","local":true,"webviews":["main"],"permissions":["core:event:allow-listen","core:event:allow-unlisten"]}}

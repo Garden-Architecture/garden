@@ -1,0 +1,7 @@
+{
+  "id": "org.garden.studio.external",
+  "name": "Studio (independent server)",
+  "icon": "◈",
+  "launchTarget": "http://127.0.0.1:1421",
+  "integrations": ["tools"]
+}

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { DomainLedgerRegistry } from '../../core/ledgers/registry.js';
 import { LedgerOperationError, type LedgerOperationContext } from '../../core/ledgers/contract.js';
 import { productTreeSnapshotSchema } from './snapshot.js';
+import { formatQualifiedReference } from './qualified-reference.js';
 
 const authority = z.object({ tenant: z.string(), ledger: z.literal('product') });
 const envelope = { authority, position: z.number().int().nonnegative().safe() };
@@ -13,7 +14,7 @@ type TreeNode = { id: string; type: string; name: string; metadata: Record<strin
 
 // Reconstruct from authenticated authoritative history at one Product Ledger
 // position. The returned position is not a Product or Product Tree Version.
-export async function exportProductTree(registry: DomainLedgerRegistry, context: LedgerOperationContext, productId: string, atPosition?: number): Promise<{ position: number; snapshot: Snapshot; versionReferences: Array<{ id: string; type: string; title: string; data: Record<string, unknown>; nodeMetadata: Record<string, unknown>; relationshipId: string; relationshipMetadata: Record<string, unknown> }>; recordedSelections: Array<{ id: string; type: string; target: string; metadata: Record<string, unknown> }> }> {
+export async function exportProductTree(registry: DomainLedgerRegistry, context: LedgerOperationContext, productId: string, atPosition?: number, organisationDiscovery?: { authority: string; purpose: string }): Promise<{ position: number; snapshot: Snapshot; versionReferences: Array<{ id: string; type: string; title: string; data: Record<string, unknown>; nodeMetadata: Record<string, unknown>; relationshipId: string; relationshipMetadata: Record<string, unknown> }>; recordedSelections: Array<{ id: string; type: string; target: string; metadata: Record<string, unknown> }> }> {
   if (atPosition !== undefined && (!Number.isSafeInteger(atPosition) || atPosition < 0)) throw new Error('Invalid recorded position');
   const query = async (input: Record<string, string>) => {
     const result = await registry.route('product', 'read', input, context);
@@ -43,6 +44,15 @@ export async function exportProductTree(registry: DomainLedgerRegistry, context:
     if (saved !== undefined && (typeof saved !== 'object' || saved === null || Array.isArray(saved))) throw new Error('Invalid source metadata');
     const metadata = { ...(saved as Record<string, unknown> | undefined) };
     if ('gardenLedger' in metadata) throw new Error('Reserved Product export metadata already exists');
+    // These are Product knowledge, not merely Ledger implementation details.
+    // Refuse conflicting representations instead of silently choosing one.
+    if (expected === 'work-item') {
+      for (const field of ['status', 'acceptanceCriteria'] as const) {
+        if (data[field] === undefined) continue;
+        if (metadata[field] !== undefined && JSON.stringify(metadata[field]) !== JSON.stringify(data[field])) throw new Error(`Conflicting portable ${field}`);
+        metadata[field] = data[field];
+      }
+    }
     const rel = relationView.parse(await query({ from: id, position: String(position) }));
     const mats = materialView.parse(await query({ materialsFor: id, position: String(position) }));
     check(rel); check(mats);
@@ -90,6 +100,29 @@ export async function exportProductTree(registry: DomainLedgerRegistry, context:
     return out;
   };
   const product = await visit(productId, 'product', root);
+  if (organisationDiscovery) {
+    const pageSchema = z.object({ version:z.literal('1'), tenant:z.string().min(1), ledger:z.literal('product'), position:z.number().int().nonnegative().safe(), nodes:z.array(z.object({node_id:z.string().min(1),title:z.string().min(1),meta:z.record(z.string(),z.unknown())})), next:z.string().min(1).optional() });
+    const qualified = z.object({tenant:z.string().min(1),ledger:z.string().min(1),id:z.string().min(1)}).strict();
+    const contributions: Array<{id:string; title:string; target:string; nodeMetadata:Record<string,unknown>}> = [];
+    const ids = new Set<string>(); const targets = new Set<string>(); let after: string | undefined;
+    do {
+      const result = await registry.route('product', 'read', {records:{kind:'product-contribution',direction:'from',endpoint:{tenant:context.tenantId,ledger:'product',id:productId},authority:organisationDiscovery.authority,purpose:organisationDiscovery.purpose,limit:100,position,...(after ? {after} : {})}}, context);
+      if (!result.ok) throw new LedgerOperationError(result.error.code, 'Product contribution source unavailable or restricted', result.error.ledgerId, result.error.retryable);
+      const page=pageSchema.parse(result.value);
+      if (page.tenant!==context.tenantId || page.ledger!=='product' || page.position!==position) throw new Error('Contribution source identity or position mismatch');
+      for (const n of page.nodes) {
+        const meta=n.meta; const data=z.object({type:z.literal('contributes-to'),from:qualified,to:qualified}).passthrough().parse(meta.data);
+        if (meta.ledger_id!=='product' || meta.resource_type!=='product-contribution' || data.from.tenant!==context.tenantId || data.from.ledger!=='product' || data.from.id!==productId || data.to.ledger!=='organisation') throw new Error('Invalid Product contribution source');
+        const target=formatQualifiedReference(data.to); if (ids.has(n.node_id) || targets.has(target)) throw new Error('Ambiguous Product contribution');
+        ids.add(n.node_id); targets.add(target); contributions.push({id:n.node_id,title:n.title,target,nodeMetadata:meta});
+      }
+      if (page.next && (page.next===after || !page.nodes.length)) throw new Error('Invalid contribution continuation');
+      after=page.next;
+    } while (after);
+    if (contributions.length) product.organisationGoals=contributions.map((item)=>item.target);
+    const ledger = product.metadata.gardenLedger as Record<string,unknown>;
+    ledger.contributions=contributions;
+  }
   if (dependencies.some((id) => !workIds.has(id))) throw new Error('Product relationship target unavailable');
   return { position, snapshot: productTreeSnapshotSchema.parse({ productTree: { standardVersion: '0.1', productId, product } }), versionReferences, recordedSelections };
 }

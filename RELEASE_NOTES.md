@@ -1,7 +1,7 @@
-# Developer Preview 0.1 — source release
+# Developer Preview update
 
-This preview brings together the experimental Ledger/Kernel, Product validation, Gate and participant components, synthetic verification and current architectural learning. Source code, documentation and configuration are included; compiled packages, prebuilt container images and hosted services are outside this release.
+This source-only update extends the initial preview with the recovered Garden Browser, reusable UI components, Garden Studio and the read-only Garden Explorer Session experience. It includes bounded experiments for interest-driven Runtime context, cross-Ledger composition, lifecycle and recovery, Product Tree exchange, an Organisation Ledger validator and qualified relationship discovery.
 
-A fresh test-only clone passed Go tests, a PostgreSQL integration run, TypeScript build and tests, Python tests and a bounded five-Ledger synthetic run. Seven TypeScript tests and three Python tests were skipped. The synthetic run used a guarded local harness invoking the Garden command directly; the complete `verify.sh` and separate-composition scripts were not run as exact scripts for this candidate. The verified environment used Go 1.25.14, Node 26.8.2, npm 12.2.0, Python 3.14.3 and Docker 29.5.2 on macOS ARM64. npm blocked an optional `fsevents` install script. Earlier verification does not imply that all configurations or acceptance cases pass.
+The Organisation onboarding and protected candidate deployment work remain under development and are excluded. No actual organisational knowledge, Garden data, credentials, executable Plans, private journals or private development history are included. Garden Studio uses simulated data. The Organisation graph has not been demonstrated against a live Organisation Ledger in this public preview.
 
-Bounded, separately authorised local participation does not establish full F1 or Garden Architecture acceptance, production readiness or off-host recovery. See the README for trust, authentication, recovery and scope limitations.
+This is neither a production release nor an F1 or architecture-conformance certification. See the README for setup and current limitations.

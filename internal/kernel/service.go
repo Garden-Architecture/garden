@@ -1,5 +1,3 @@
-// Modified from the Content Ledger source; see docs/provenance/content-ledger.md.
-
 package kernel
 
 import (
@@ -20,6 +18,11 @@ type Service interface {
 	Plan(ctx context.Context, req PlanRequest) (*domain.Plan, error)
 	Apply(ctx context.Context, req ApplyRequest) (*domain.Operation, error)
 }
+
+// LegacyPlanFenceStore identifies the store whose writers use this Kernel's
+// exact whole-Ledger stale-basis rule. It is not proof about other processes,
+// database credentials, a restore or a future Plan-basis version.
+func (s *service) LegacyPlanFenceStore() store.Store { return s.store }
 
 var ErrPlanPositionChanged = errors.New("plan position changed")
 

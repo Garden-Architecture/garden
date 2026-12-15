@@ -65,7 +65,10 @@ export class HttpPostgresLedgerAdapter implements DomainLedgerAdapter {
     return this.run(async () => {
       // Positions are decimal strings because ContextRequest query values are strings.
       const position = z.string().regex(/^(0|[1-9][0-9]*)$/).refine((value) => Number.isSafeInteger(Number(value))).optional();
-      const request = z.union([z.object({ id: z.string().min(1), position }).strict(), z.object({ from: z.string().min(1), position }).strict(), z.object({ materialsFor: z.string().min(1), position }).strict()]).parse(input);
+      const text = z.string().min(1).max(512);
+      const records = z.object({kind:text, direction:z.enum(['from','to']).optional(), endpoint:z.object({tenant:text,ledger:text,id:text}).strict().optional(), authority:text, purpose:text, limit:z.number().int().min(1).max(500).optional(), after:text.optional(), position:z.number().int().nonnegative().safe().optional(), summary:z.boolean().optional()}).strict();
+      const request = z.union([z.object({ id: z.string().min(1), position }).strict(), z.object({ from: z.string().min(1), position }).strict(), z.object({ materialsFor: z.string().min(1), position }).strict(), z.object({records}).strict()]).parse(input);
+      if ('records' in request) return this.call('context-records', 'POST', request.records);
       const suffix = request.position === undefined ? '' : `&position=${request.position}`;
       if ('id' in request) return this.call(`node?id=${encodeURIComponent(request.id)}${suffix}`, 'GET');
       if ('from' in request) return this.call(`relationships?from=${encodeURIComponent(request.from)}${suffix}`, 'GET');
@@ -74,6 +77,29 @@ export class HttpPostgresLedgerAdapter implements DomainLedgerAdapter {
   }
   async history(input: unknown, _context: LedgerOperationContext): Promise<LedgerResult<unknown>> {
     return this.run(async () => { const request = z.object({ plan_id: z.string().min(1) }).strict().parse(input); return this.call(`operation?plan_id=${encodeURIComponent(request.plan_id)}`, 'GET'); });
+  }
+  // Experimental shallow navigation; authorization remains server-side.
+  async contextNavigation(input: unknown): Promise<LedgerResult<unknown>> {
+    return this.run(async () => this.call('context-navigation', 'POST', input));
+  }
+  // Reauthorised selection of records or qualified relationship endpoints.
+  // A continuation is tied to the position returned by the previous page.
+  async contextRecords(input: unknown): Promise<LedgerResult<unknown>> {
+    return this.run(async () => this.call('context-records', 'POST', input));
+  }
+  // Experimental contextual graph snapshot/patch binding.
+  async contextHistory(input: unknown): Promise<LedgerResult<unknown>> {
+    return this.run(async () => this.call('context-history', 'POST', input));
+  }
+  // Experimental selected-Node snapshot and bounded history; not a general
+  // history or subscription contract. The server rechecks disclosure access.
+  async nodeHistory(input: unknown): Promise<LedgerResult<unknown>> {
+    return this.run(async () => this.call('node-history', 'POST', input));
+  }
+  // Optional experimental Product endpoint; the service authenticates the
+  // participant and evaluates its independent reconciliation authority.
+  async planOutcome(input: unknown): Promise<LedgerResult<unknown>> {
+    return this.run(async () => this.call('plan-outcome', 'POST', input));
   }
   async auditIdentities(input: unknown): Promise<LedgerResult<unknown>> {
     return this.run(async () => {
