@@ -17,6 +17,12 @@ This source-only update extends the Developer Preview with the bounded, governed
 
 Local backup staging, service-state, synthetic restore and recovered-service ownership checks now select GNU or BSD `stat` syntax explicitly instead of assuming macOS BSD flags. The same fail-closed ownership, path-identity, marker and symlink protections apply on macOS and Linux. Focused non-root GNU/Linux verification exercises the backup staging, cleanup and script ownership-check paths.
 
+## Container verification correction
+
+The synthetic Compose fixture now receives explicit source provenance from the verification harness at build time instead of requiring `.git` inside the application image. CI derives the revision from the checkout, verifies it against `GITHUB_SHA`, records whether the checkout is modified and fails closed when provenance is missing or invalid. No revision is fabricated and the container does not need Git history.
+
+The Compose command runs an explicit `container-demonstration` scope covering governance, projection rebuild, restart history, revocation, denial, observation provenance and external-observation checks. Independent backup and restoration remain coordinated externally by the full host verification harness, `scripts/synthetic-garden.sh` in `full` scope, which provisions separate labelled source and recovery PostgreSQL containers. The container manifest records its scope and `independent_database_recovery: false`, and the fixture uses no privileged container, Docker socket mount or extra runtime dependency.
+
 ## Acceptance boundary
 
 These capabilities are demonstrated by unit, Runtime, CLI and disposable PostgreSQL tests using synthetic identities, synthetic Garden data and local services. They do not establish live operational acceptance against an operational Garden, production identity-provider or key custody, off-host recovery, governed execution, autonomous development or production readiness. Observation never confers approval, execution, administration or Ledger-wide observation authority. Full Appendix C/F1 acceptance and architectural conformance remain incomplete.

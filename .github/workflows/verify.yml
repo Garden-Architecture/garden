@@ -29,7 +29,19 @@ jobs:
       - run: ./scripts/verify.sh
       - name: Verify independently managed synthetic components
         run: ./scripts/verify-separate-composition.sh
-      - run: docker compose -f deploy/compose.synthetic.yml up --build --exit-code-from demonstration
+      - name: Verify containerized synthetic fixture
+        run: |
+          export GARDEN_SOURCE_REVISION="$(git rev-parse --verify HEAD)"
+          if [ -n "${GITHUB_SHA:-}" ] && [ "$GARDEN_SOURCE_REVISION" != "$GITHUB_SHA" ]; then
+            echo 'Checked-out source revision does not match GITHUB_SHA.' >&2
+            exit 1
+          fi
+          if [ -n "$(git status --porcelain --untracked-files=normal)" ]; then
+            export GARDEN_SOURCE_MODIFIED=true
+          else
+            export GARDEN_SOURCE_MODIFIED=false
+          fi
+          docker compose -f deploy/compose.synthetic.yml up --build --exit-code-from demonstration
       - if: always()
         run: docker compose -f deploy/compose.synthetic.yml down
   images:

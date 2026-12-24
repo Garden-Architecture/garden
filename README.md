@@ -73,6 +73,8 @@ For an additional independently managed synthetic Ledger and participant composi
 ./scripts/verify-separate-composition.sh
 ```
 
+The pinned `deploy/compose.synthetic.yml` demonstration is a narrower container composition check. It requires explicit source provenance at build time, verifies governance, projection, restart, revocation, denial and provenance behaviour, and fails closed when provenance is missing or invalid. It does not receive Docker access or claim independent database recovery; backup and restoration remain coordinated externally by `scripts/synthetic-garden.sh` through `./scripts/verify.sh`, which provisions separate labelled source and recovery containers.
+
 The scripts use synthetic credentials and data. Never point them at an actual Garden or reuse real secrets in fixtures.
 
 ## Deployment and limitations

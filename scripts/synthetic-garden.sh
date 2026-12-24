@@ -43,4 +43,5 @@ recovery_port=$(docker_exec port "$recovery_id" 5432/tcp | sed -n 's/^127\.0\.0\
 GARDEN_SYNTHETIC_DSN="postgres://garden_test:synthetic-test-only@127.0.0.1:$source_port/garden_test?sslmode=disable" \
 GARDEN_SYNTHETIC_RECOVERY_DSN="postgres://garden_test:synthetic-test-only@127.0.0.1:$recovery_port/garden_test?sslmode=disable" \
 GARDEN_SYNTHETIC_SOURCE_CONTAINER="$source_id" GARDEN_SYNTHETIC_RECOVERY_CONTAINER="$recovery_id" \
-GARDEN_SYNTHETIC_FIXTURE="$fixture_id" python3 scripts/with-dev-storage.py -- go run ./cmd/garden-synthetic
+GARDEN_SYNTHETIC_FIXTURE="$fixture_id" GARDEN_SYNTHETIC_VERIFICATION_SCOPE=full \
+python3 scripts/with-dev-storage.py -- go run ./cmd/garden-synthetic

@@ -48,11 +48,109 @@ func token(p auth.Principal, key []byte) (string, error) {
 	mac.Write([]byte(body))
 	return body + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
 }
+
+const (
+	verificationScopeFull      = "full"
+	verificationScopeContainer = "container-demonstration"
+)
+
+func parseVerificationScope(raw string) (string, error) {
+	switch strings.TrimSpace(raw) {
+	case "", verificationScopeFull:
+		return verificationScopeFull, nil
+	case verificationScopeContainer:
+		return verificationScopeContainer, nil
+	default:
+		return "", fmt.Errorf("unsupported synthetic verification scope")
+	}
+}
+
+func validSourceRevision(revision string) bool {
+	if len(revision) != 40 && len(revision) != 64 {
+		return false
+	}
+	nonZero := false
+	for _, character := range revision {
+		if (character < '0' || character > '9') && (character < 'a' || character > 'f') {
+			return false
+		}
+		if character != '0' {
+			nonZero = true
+		}
+	}
+	return nonZero
+}
+
+func explicitSourceIdentity() (string, bool, error) {
+	revision := strings.TrimSpace(os.Getenv("GARDEN_SOURCE_REVISION"))
+	status := strings.TrimSpace(os.Getenv("GARDEN_SOURCE_MODIFIED"))
+	if revision == "" || status == "" {
+		return "", false, fmt.Errorf("explicit source provenance unavailable")
+	}
+	if !validSourceRevision(revision) {
+		return "", false, fmt.Errorf("invalid source revision")
+	}
+	switch status {
+	case "true":
+		return revision, true, nil
+	case "false":
+		return revision, false, nil
+	default:
+		return "", false, fmt.Errorf("invalid source modification state")
+	}
+}
+
+func gitSourceIdentity() (string, bool, error) {
+	revisionBytes, e := exec.Command("git", "rev-parse", "HEAD").Output()
+	if e != nil {
+		return "", false, fmt.Errorf("repository revision unavailable")
+	}
+	statusBytes, e := exec.Command("git", "status", "--porcelain").Output()
+	if e != nil {
+		return "", false, fmt.Errorf("repository status unavailable")
+	}
+	revision := strings.TrimSpace(string(revisionBytes))
+	if !validSourceRevision(revision) {
+		return "", false, fmt.Errorf("repository revision invalid")
+	}
+	return revision, len(bytes.TrimSpace(statusBytes)) != 0, nil
+}
+
+func sourceIdentity(scope string) (string, bool, error) {
+	if scope == verificationScopeContainer {
+		return explicitSourceIdentity()
+	}
+	return gitSourceIdentity()
+}
+
+func verificationChecks(scope string) []string {
+	checks := []string{"five-ledger-context", "unapproved-mapping-denied", "unapproved-observation-denied", "exact-approvals", "scripted-model-approval-denied", "projection-rebuild", "history-after-restart"}
+	if scope == verificationScopeFull {
+		checks = append(checks, "independent-database-restore")
+	}
+	return append(checks, "connection-revoked", "no-duplicate-stewardship-effect", "contradictory-observation-surfaced", "outdated-observation-not-overwritten", "external-observation-stale-and-restricted")
+}
+
+func verificationCommand(scope string) string {
+	if scope == verificationScopeContainer {
+		return "docker compose -f deploy/compose.synthetic.yml up --build --exit-code-from demonstration"
+	}
+	return "scripts/synthetic-garden.sh"
+}
+
 func run() error {
 	raw := os.Getenv("GARDEN_SYNTHETIC_DSN")
 	u, e := url.Parse(raw)
 	if e != nil || u.Scheme != "postgres" || u.Hostname() != "127.0.0.1" || u.Path != "/garden_test" || u.User == nil || u.User.Username() != "garden_test" {
 		return fmt.Errorf("refusing non-synthetic database")
+	}
+	scope, e := parseVerificationScope(os.Getenv("GARDEN_SYNTHETIC_VERIFICATION_SCOPE"))
+	if e != nil {
+		return e
+	}
+	revision, modified, e := sourceIdentity(scope)
+	if e != nil {
+		return e
 	}
 	admin, e := sql.Open("postgres", raw)
 	if e != nil {
@@ -121,14 +219,6 @@ func run() error {
 		return e
 	}
 	now := time.Now().UTC()
-	revisionBytes, e := exec.Command("git", "rev-parse", "HEAD").Output()
-	if e != nil {
-		return fmt.Errorf("repository revision unavailable")
-	}
-	statusBytes, e := exec.Command("git", "status", "--porcelain").Output()
-	if e != nil {
-		return fmt.Errorf("repository status unavailable")
-	}
 	owner := auth.Principal{Subject: "synthetic-service", Participant: "synthetic:owner", Tenant: "synthetic.test", Issuer: "synthetic-issuer", Audience: "garden", Scopes: []string{"garden.genesis", "people.grant", "decision.approve", "decision.observe", "ledger.read:content"}, IssuedAt: now.Add(-time.Second).Unix(), ExpiresAt: now.Add(10 * time.Minute).Unix()}
 	credential, e := token(owner, key)
 	if e != nil {
@@ -632,39 +722,41 @@ func run() error {
 	if op.ActorID != executor.Participant || op.PlanID != correction.ID || op.PlanHash != correction.Hash || op.Authorization == nil || op.Authorization.Reference != approval {
 		return fmt.Errorf("unexpected stewardship effect provenance")
 	}
-	recoveryDSN, e := recoverSynthetic(ctx, target, dsns[2])
-	if e != nil {
-		return fmt.Errorf("independent synthetic database recovery: %w", e)
-	}
-	if e = stop(process); e != nil {
-		return e
-	}
-	recoveredProcess, recoveredAPI, e := start("target", recoveryDSN)
-	if e != nil {
-		return e
-	}
-	recoveredRequest, e := http.NewRequest(http.MethodGet, recoveredAPI+"/v1/ledgers/target/operation?plan_id="+url.QueryEscape(correction.ID), nil)
-	if e != nil {
-		stop(recoveredProcess)
-		return e
-	}
-	recoveredRequest.Header.Set("Authorization", "Bearer "+executorCredential)
-	recoveredResponse, e := (&http.Client{Timeout: 5 * time.Second}).Do(recoveredRequest)
-	if e != nil {
-		stop(recoveredProcess)
-		return e
-	}
-	var recoveredOperation domain.Operation
-	decodeErr := json.NewDecoder(recoveredResponse.Body).Decode(&recoveredOperation)
-	recoveredResponse.Body.Close()
-	if e = stop(recoveredProcess); e != nil {
-		return e
-	}
-	if recoveredResponse.StatusCode != http.StatusOK || decodeErr != nil || recoveredOperation.ID != op.ID || recoveredOperation.PlanID != correction.ID || recoveredOperation.PlanHash != correction.Hash {
-		return fmt.Errorf("recovered authoritative receipt mismatch")
-	}
-	if recoveredOperation.Authorization == nil || recoveredOperation.Authorization.Reference != approval || recoveredOperation.ActorID != executor.Participant {
-		return fmt.Errorf("recovered authoritative receipt provenance mismatch")
+	if scope == verificationScopeFull {
+		recoveryDSN, e := recoverSynthetic(ctx, target, dsns[2])
+		if e != nil {
+			return fmt.Errorf("independent synthetic database recovery: %w", e)
+		}
+		if e = stop(process); e != nil {
+			return e
+		}
+		recoveredProcess, recoveredAPI, e := start("target", recoveryDSN)
+		if e != nil {
+			return e
+		}
+		recoveredRequest, e := http.NewRequest(http.MethodGet, recoveredAPI+"/v1/ledgers/target/operation?plan_id="+url.QueryEscape(correction.ID), nil)
+		if e != nil {
+			stop(recoveredProcess)
+			return e
+		}
+		recoveredRequest.Header.Set("Authorization", "Bearer "+executorCredential)
+		recoveredResponse, e := (&http.Client{Timeout: 5 * time.Second}).Do(recoveredRequest)
+		if e != nil {
+			stop(recoveredProcess)
+			return e
+		}
+		var recoveredOperation domain.Operation
+		decodeErr := json.NewDecoder(recoveredResponse.Body).Decode(&recoveredOperation)
+		recoveredResponse.Body.Close()
+		if e = stop(recoveredProcess); e != nil {
+			return e
+		}
+		if recoveredResponse.StatusCode != http.StatusOK || decodeErr != nil || recoveredOperation.ID != op.ID || recoveredOperation.PlanID != correction.ID || recoveredOperation.PlanHash != correction.Hash {
+			return fmt.Errorf("recovered authoritative receipt mismatch")
+		}
+		if recoveredOperation.Authorization == nil || recoveredOperation.Authorization.Reference != approval || recoveredOperation.ActorID != executor.Participant {
+			return fmt.Errorf("recovered authoritative receipt provenance mismatch")
+		}
 	}
 	if _, e = governance.ManageConnection(ctx, people, owner.Tenant, "grant:inventory-manager", "revoke", connection, time.Now); e != nil {
 		return e
@@ -689,21 +781,27 @@ func run() error {
 		return fmt.Errorf("unexpected authoritative operation count")
 	}
 	manifest := map[string]interface{}{
-		"kind": "synthetic-garden-run", "version": "1", "source_revision": strings.TrimSpace(string(revisionBytes)),
-		"source_modified": len(bytes.TrimSpace(statusBytes)) != 0, "fixture_id": "synthetic-" + suffix,
+		"kind": "synthetic-garden-run", "version": "1", "source_revision": revision,
+		"source_modified": modified, "fixture_id": "synthetic-" + suffix,
 		"started_at": now.Format(time.RFC3339Nano), "completed_at": time.Now().UTC().Format(time.RFC3339Nano),
-		"command": "scripts/synthetic-garden.sh", "external_provider": "synthetic-loopback", "model": "scripted-simulation",
+		"command": verificationCommand(scope), "verification_scope": scope,
+		"independent_database_recovery": scope == verificationScopeFull,
+		"external_provider":             "synthetic-loopback", "model": "scripted-simulation",
 		"target_positions": map[string]int{"before_mapping": 1, "before_observation": 2, "before_stewardship": 3, "after_stewardship": 4},
 		"mapping":          map[string]string{"plan": mappingPlan.ID, "hash": mappingPlan.Hash, "approval": mappingApproval},
 		"stewardship":      map[string]string{"plan": correction.ID, "hash": correction.Hash, "approval": approval, "operation": op.ID, "observation": "observation:stewardship"},
 		"findings":         map[string]string{"stewardship": "resolved", "decision_evidence": "stale", "external_status": "discrepancy"},
-		"checks":           []string{"five-ledger-context", "unapproved-mapping-denied", "unapproved-observation-denied", "exact-approvals", "scripted-model-approval-denied", "projection-rebuild", "history-after-restart", "independent-database-restore", "connection-revoked", "no-duplicate-stewardship-effect", "contradictory-observation-surfaced", "outdated-observation-not-overwritten", "external-observation-stale-and-restricted"},
+		"checks":           verificationChecks(scope),
 	}
 	manifestBytes, e := json.Marshal(manifest)
 	if e != nil {
 		return e
 	}
-	fmt.Printf("Synthetic Garden: bounded integration passed.\n%s\n", manifestBytes)
+	if scope == verificationScopeContainer {
+		fmt.Printf("Synthetic Garden: bounded container demonstration passed; independent database recovery is coordinated by the host verification harness.\n%s\n", manifestBytes)
+	} else {
+		fmt.Printf("Synthetic Garden: bounded integration passed.\n%s\n", manifestBytes)
+	}
 	return nil
 }
 func main() {

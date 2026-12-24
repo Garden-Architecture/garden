@@ -58,4 +58,8 @@ COPY migrations ./migrations
 COPY contracts ./contracts
 COPY components/registry ./components/registry
 RUN npm ci --prefix components/registry
+ARG GARDEN_SOURCE_REVISION=
+ARG GARDEN_SOURCE_MODIFIED=
+ENV GARDEN_SOURCE_REVISION=${GARDEN_SOURCE_REVISION} \
+    GARDEN_SOURCE_MODIFIED=${GARDEN_SOURCE_MODIFIED}
 CMD ["go", "run", "./cmd/garden-synthetic"]

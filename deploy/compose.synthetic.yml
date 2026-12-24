@@ -15,9 +15,13 @@ services:
     build:
       context: ..
       target: synthetic-demo
+      args:
+        GARDEN_SOURCE_REVISION: ${GARDEN_SOURCE_REVISION:-}
+        GARDEN_SOURCE_MODIFIED: ${GARDEN_SOURCE_MODIFIED:-}
     network_mode: service:database
     depends_on:
       database:
         condition: service_healthy
     environment:
       GARDEN_SYNTHETIC_DSN: postgres://garden_test:synthetic-test-only@127.0.0.1:5432/garden_test?sslmode=disable
+      GARDEN_SYNTHETIC_VERIFICATION_SCOPE: container-demonstration
