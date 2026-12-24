@@ -28,12 +28,12 @@ type Connection struct {
 }
 
 func connectionActions(actions []string) bool {
-	if len(actions) == 0 || len(actions) > 3 {
+	if len(actions) == 0 || len(actions) > 4 {
 		return false
 	}
 	seen := map[string]bool{}
 	for _, a := range actions {
-		if seen[a] || (a != "read" && a != "plan" && a != "apply") {
+		if seen[a] || (a != "read" && a != "plan" && a != "apply" && a != "renew") {
 			return false
 		}
 		seen[a] = true

@@ -12,7 +12,7 @@ import (
 
 func TestAllowedRuntimePath(t *testing.T) {
 	home := "/Users/garden-service"
-	for _, profile := range []string{".garden-operational-synthetic", ".garden-operational-architecture"} {
+	for _, profile := range []string{".garden-operational-synthetic", ".garden-operational-architecture", ".garden-service-named-candidate"} {
 		base := filepath.Join(home, profile)
 		for _, path := range []string{filepath.Join(base, "runtime"), filepath.Join(base, "releases", "next-"+strings.Repeat("a", 24), "runtime")} {
 			if !allowedRuntimePath(home, path) {
@@ -20,7 +20,7 @@ func TestAllowedRuntimePath(t *testing.T) {
 			}
 		}
 	}
-	for _, path := range []string{filepath.Join(home, ".garden-operational-other", "runtime"), filepath.Join(home, ".garden-operational-architecture", "releases", "next-bad", "runtime"), filepath.Join(home, "runtime")} {
+	for _, path := range []string{filepath.Join(home, ".garden-operational-other", "runtime"), filepath.Join(home, ".garden-service-named-INVALID", "runtime"), filepath.Join(home, ".garden-service-named-candidate", "extra", "runtime"), filepath.Join(home, ".garden-operational-architecture", "releases", "next-bad", "runtime"), filepath.Join(home, "runtime")} {
 		if allowedRuntimePath(home, path) {
 			t.Fatalf("invalid path accepted: %s", path)
 		}

@@ -17,9 +17,11 @@ import (
 // the existing governed People Ledger credential lifecycle. The verifier must
 // be asymmetric and its issuer is trusted to authenticate the manager identity.
 type CredentialAdmin struct {
-	Verifier auth.Verifier
-	Tenant   string
-	Manage   func(context.Context, string, string, string, governance.Credential) (*domain.Operation, error)
+	Verifier          auth.Verifier
+	Tenant            string
+	Manage            func(context.Context, string, string, string, governance.Credential) (*domain.Operation, error)
+	AllowOrganisation bool
+	AllowDecision     bool
 }
 
 type credentialRequest struct {
@@ -27,15 +29,17 @@ type credentialRequest struct {
 	Target       string `json:"target_ledger"`
 	Action       string `json:"action"`
 	Credential   struct {
-		ID                   string    `json:"id"`
-		Subject              string    `json:"subject"`
-		Participant          string    `json:"participant"`
-		Issuer               string    `json:"issuer"`
-		Audience             string    `json:"audience"`
-		Scopes               []string  `json:"scopes"`
-		EffectiveFrom        time.Time `json:"effective_from"`
-		EffectiveUntil       time.Time `json:"effective_until"`
-		ParticipantPublicKey string    `json:"participant_public_key,omitempty"`
+		ID                        string    `json:"id"`
+		Subject                   string    `json:"subject"`
+		Participant               string    `json:"participant"`
+		Issuer                    string    `json:"issuer"`
+		Audience                  string    `json:"audience"`
+		Scopes                    []string  `json:"scopes"`
+		EffectiveFrom             time.Time `json:"effective_from"`
+		EffectiveUntil            time.Time `json:"effective_until"`
+		ParticipantPublicKey      string    `json:"participant_public_key,omitempty"`
+		ParticipantKeyAlgorithm   string    `json:"participant_key_algorithm,omitempty"`
+		ParticipantKeyFingerprint string    `json:"participant_key_fingerprint,omitempty"`
 	} `json:"credential"`
 }
 
@@ -73,12 +77,12 @@ func (s CredentialAdmin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var extra interface{}
-	if d.Decode(&extra) != io.EOF || req.ManagerGrant == "" || req.Target != "product" || (req.Action != "issue" && req.Action != "revoke") || req.Credential.ID == "" {
+	if d.Decode(&extra) != io.EOF || req.ManagerGrant == "" || !allowedDecisionAdministrationTarget(req.Target, s.AllowOrganisation, s.AllowDecision) || (req.Action != "issue" && req.Action != "revoke") || req.Credential.ID == "" {
 		http.Error(w, "invalid request", http.StatusBadRequest)
 		return
 	}
 	c := req.Credential
-	credential := governance.Credential{ID: c.ID, Subject: c.Subject, Participant: c.Participant, Issuer: c.Issuer, Audience: c.Audience, AllowedScopes: c.Scopes, EffectiveFrom: c.EffectiveFrom, EffectiveUntil: c.EffectiveUntil, ParticipantPublicKey: c.ParticipantPublicKey}
+	credential := governance.Credential{ID: c.ID, Subject: c.Subject, Participant: c.Participant, Issuer: c.Issuer, Audience: c.Audience, AllowedScopes: c.Scopes, EffectiveFrom: c.EffectiveFrom, EffectiveUntil: c.EffectiveUntil, ParticipantPublicKey: c.ParticipantPublicKey, ParticipantKeyAlgorithm: c.ParticipantKeyAlgorithm, ParticipantKeyFingerprint: c.ParticipantKeyFingerprint}
 	op, err := s.Manage(ctx, req.ManagerGrant, req.Target, req.Action, credential)
 	if err != nil || op == nil {
 		http.Error(w, "request rejected", http.StatusForbidden)

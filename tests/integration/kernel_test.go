@@ -2467,6 +2467,11 @@ func TestGovernedProductGraphHistory(t *testing.T) {
 	if _, e = governance.ManageCredential(ctx, people, "tenant.test", manager.ID, "product", "issue", credential, func() time.Time { return now }); e != nil {
 		t.Fatal(e)
 	}
+	participantPolicyID := "policy:participant-v1"
+	participantPolicy := auth.AlgorithmPolicy{Version: participantPolicyID, EffectiveFrom: now.Add(-time.Minute), EffectiveUntil: now.Add(time.Hour), TokenAlgorithms: []string{"Ed25519"}, ParticipantAlgorithms: []string{"Ed25519"}}
+	if _, e = governance.ManageAuthenticationPolicy(ctx, people, "tenant.test", manager.ID, "product", "issue", participantPolicyID, "test-issuer", participantPolicy, func() time.Time { return now }); e != nil {
+		t.Fatal(e)
+	}
 	edSoftware := software
 	edSoftware.CredentialID = credential.ID
 	asymmetricToken, e := auth.SignEd25519(edSoftware, privateKey)
@@ -2511,7 +2516,7 @@ func TestGovernedProductGraphHistory(t *testing.T) {
 	roots.AddCert(parsedCert)
 	edClient := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13}}}
 	edProcess := exec.Command(bin)
-	edProcess.Env = []string{"GARDEN_TARGET_DSN=" + restrictedProductDSN, "GARDEN_PEOPLE_DSN=" + readonlyPeopleDSN, "GARDEN_DECISION_DSN=" + readonlyDecisionDSN, "GARDEN_ADMIN_PEOPLE_DSN=" + restrictedPeopleAdminDSN, "GARDEN_ADMIN_DECISION_DSN=" + restrictedDecisionAdminDSN, "GARDEN_OPERATIONAL_PROFILE=local-owner", "GARDEN_TLS_CERT_FILE=" + certPath, "GARDEN_TLS_KEY_FILE=" + keyPath, "GARDEN_TENANT=tenant.test", "GARDEN_LEDGER_ID=product", "GARDEN_ISSUER=test-issuer", "GARDEN_AUDIENCE=garden", "GARDEN_AUTH_ED25519_PUBLIC_BASE64=" + base64.StdEncoding.EncodeToString(publicKey), "GARDEN_BIND=127.0.0.1:0"}
+	edProcess.Env = []string{"GARDEN_TARGET_DSN=" + restrictedProductDSN, "GARDEN_PEOPLE_DSN=" + readonlyPeopleDSN, "GARDEN_DECISION_DSN=" + readonlyDecisionDSN, "GARDEN_ADMIN_PEOPLE_DSN=" + restrictedPeopleAdminDSN, "GARDEN_ADMIN_DECISION_DSN=" + restrictedDecisionAdminDSN, "GARDEN_OPERATIONAL_PROFILE=local-owner", "GARDEN_TLS_CERT_FILE=" + certPath, "GARDEN_TLS_KEY_FILE=" + keyPath, "GARDEN_TENANT=tenant.test", "GARDEN_LEDGER_ID=product", "GARDEN_ISSUER=test-issuer", "GARDEN_AUDIENCE=garden", "GARDEN_AUTH_ED25519_PUBLIC_BASE64=" + base64.StdEncoding.EncodeToString(publicKey), "GARDEN_AUTH_POLICY_ID=" + participantPolicyID, "GARDEN_BIND=127.0.0.1:0"}
 	edPipe, e := edProcess.StdoutPipe()
 	if e != nil {
 		t.Fatal(e)
@@ -2814,11 +2819,19 @@ func TestGovernedProductGraphHistory(t *testing.T) {
 	keyBinding := credential
 	keyBinding.ID = "credential:participant-key"
 	keyBinding.ParticipantPublicKey = base64.StdEncoding.EncodeToString(participantPub)
+	participantKey, e := auth.NormalizeParticipantPublicKey(auth.ParticipantAlgorithmEd25519, participantPub)
+	if e != nil {
+		t.Fatal(e)
+	}
+	keyBinding.ParticipantKeyAlgorithm = participantKey.Algorithm
+	keyBinding.ParticipantKeyFingerprint = participantKey.Fingerprint
 	if _, e = governance.ManageCredential(ctx, people, "tenant.test", manager.ID, "product", "issue", keyBinding, func() time.Time { return now }); e != nil {
 		t.Fatal(e)
 	}
 	proof := software
 	proof.CredentialID = keyBinding.ID
+	proof.KeyAlgorithm = participantKey.Algorithm
+	proof.KeyFingerprint = participantKey.Fingerprint
 	proof.IssuedAt, proof.ExpiresAt = now.Unix(), now.Add(4*time.Minute).Unix()
 	if e = governance.CheckCredential(context.Background(), people, proof, "product", now.Add(3*time.Minute)); e != nil {
 		t.Fatal("current proof denied")
@@ -2899,7 +2912,7 @@ func TestGovernedProductGraphHistory(t *testing.T) {
 		t.Fatal(e)
 	}
 	proofBinding := filepath.Join(proofDir, "binding.json")
-	bindingJSON, _ := json.Marshal(map[string]interface{}{"credential_id": keyBinding.ID, "subject": proof.Subject, "participant": proof.Participant, "tenant": proof.Tenant, "issuer": proof.Issuer, "audience": proof.Audience, "scopes": proof.Scopes, "effective_until": keyBinding.EffectiveUntil.Unix()})
+	bindingJSON, _ := json.Marshal(map[string]interface{}{"credential_id": keyBinding.ID, "subject": proof.Subject, "participant": proof.Participant, "tenant": proof.Tenant, "issuer": proof.Issuer, "audience": proof.Audience, "scopes": proof.Scopes, "effective_until": keyBinding.EffectiveUntil.Unix(), "algorithm": participantKey.Algorithm, "fingerprint": participantKey.Fingerprint})
 	if e = os.WriteFile(proofBinding, bindingJSON, 0600); e != nil {
 		t.Fatal(e)
 	}

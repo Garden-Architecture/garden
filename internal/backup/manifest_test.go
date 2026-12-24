@@ -90,3 +90,53 @@ func TestManifestProfileIsolation(t *testing.T) {
 		t.Fatal("unknown tenant accepted")
 	}
 }
+
+func TestNamedManifestBindsOrganisationAndTenant(t *testing.T) {
+	signer, key := testCertificate(t)
+	recipient, _ := testCertificate(t)
+	heads := []LedgerHead{{"people", 1}, {"product", 2}, {"decision", 3}, {"organisation", 4}}
+	data := []byte("synthetic ciphertext")
+	signed, err := SignForTenant(bytes.NewReader(data), recipient, signer, key, time.Now(), heads, "garden.named.candidate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fingerprint := certificateDigest(signer)
+	if err = VerifyForTenant(bytes.NewReader(data), signed, recipient, signer, fingerprint, "garden.named.candidate"); err != nil {
+		t.Fatal(err)
+	}
+	if err = VerifyForTenant(bytes.NewReader(data), signed, recipient, signer, fingerprint, "garden.named.other"); err == nil {
+		t.Fatal("wrong Garden accepted")
+	}
+	changed := signed
+	changed.Manifest.Heads = append([]LedgerHead(nil), signed.Manifest.Heads[:3]...)
+	if err = VerifyForTenant(bytes.NewReader(data), changed, recipient, signer, fingerprint, "garden.named.candidate"); err == nil {
+		t.Fatal("missing Organisation history accepted")
+	}
+	heads[3].Ledger = "product"
+	if _, err = SignForTenant(bytes.NewReader(data), recipient, signer, key, time.Now(), heads, "garden.named.candidate"); err == nil {
+		t.Fatal("duplicate Ledger accepted")
+	}
+}
+
+func TestSignedMaterialAvailabilityCannotBeConcealed(t *testing.T) {
+	signer, key := testCertificate(t)
+	recipient, _ := testCertificate(t)
+	heads := []LedgerHead{{"people", 1}, {"product", 2}, {"decision", 3}}
+	data := []byte("synthetic ciphertext")
+	availability := &MaterialAvailability{LocalReferences: 15, Available: 0, Missing: 15}
+	signed, err := SignForTenantWithAvailability(bytes.NewReader(data), recipient, signer, key, time.Now(), heads, "garden.named.candidate", availability)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = VerifyForTenant(bytes.NewReader(data), signed, recipient, signer, certificateDigest(signer), "garden.named.candidate"); err != nil {
+		t.Fatal(err)
+	}
+	changed := signed
+	changed.Manifest.MaterialAvailability = &MaterialAvailability{LocalReferences: 15, Available: 15, Missing: 0}
+	if err = VerifyForTenant(bytes.NewReader(data), changed, recipient, signer, certificateDigest(signer), "garden.named.candidate"); err == nil {
+		t.Fatal("concealed missing bytes accepted")
+	}
+	if _, err = SignForTenantWithAvailability(bytes.NewReader(data), recipient, signer, key, time.Now(), heads, "garden.named.candidate", &MaterialAvailability{LocalReferences: 15, Available: 1, Missing: 15}); err == nil {
+		t.Fatal("inconsistent availability accepted")
+	}
+}

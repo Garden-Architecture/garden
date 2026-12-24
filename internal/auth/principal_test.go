@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"strings"
 	"testing"
@@ -62,13 +63,24 @@ func TestParticipantProofRequiresBoundKeyAndShortLifetime(t *testing.T) {
 	}
 	now := time.Unix(1700000000, 0)
 	challenges := NewChallenges(func() time.Time { return now })
-	p := Principal{CredentialID: "credential:fixture", Subject: "software:fixture", Participant: "participant:fixture", Tenant: "tenant.test", Issuer: "issuer", Audience: "garden", Scopes: []string{"ledger.apply"}, IssuedAt: now.Unix(), ExpiresAt: now.Add(5 * time.Minute).Unix()}
+	fingerprint := sha256.Sum256(participant)
+	p := Principal{CredentialID: "credential:fixture", Subject: "software:fixture", Participant: "participant:fixture", Tenant: "tenant.test", Issuer: "issuer", Audience: "garden", Scopes: []string{"ledger.apply"}, IssuedAt: now.Unix(), ExpiresAt: now.Add(5 * time.Minute).Unix(), KeyAlgorithm: ParticipantAlgorithmEd25519, KeyFingerprint: hex.EncodeToString(fingerprint[:])}
 	revoked := false
-	v := Verifier{PublicKey: owner, Issuer: "issuer", Audience: "garden", Now: func() time.Time { return now }, ParticipantChallenges: challenges, ParticipantKey: func(_ context.Context, claimed Principal, _ time.Time) (ed25519.PublicKey, error) {
+	policy := AlgorithmPolicy{Version: "policy:participant", EffectiveFrom: now.Add(-time.Hour), EffectiveUntil: now.Add(time.Hour), ParticipantAlgorithms: []string{ParticipantAlgorithmEd25519}}
+	v := Verifier{PublicKey: owner, Issuer: "issuer", Audience: "garden", Now: func() time.Time { return now }, ParticipantChallenges: challenges, ParticipantKey: func(_ context.Context, claimed Principal, _ time.Time) (ParticipantKey, error) {
 		if revoked || claimed.CredentialID != "credential:fixture" {
-			return nil, errors.New("denied")
+			return ParticipantKey{}, errors.New("denied")
 		}
-		return participant, nil
+		key, err := NormalizeParticipantPublicKey(ParticipantAlgorithmEd25519, participant)
+		if err != nil {
+			return ParticipantKey{}, err
+		}
+		return key, nil
+	}, ParticipantPolicy: func(context.Context, Principal, time.Time) (AlgorithmPolicy, error) {
+		if revoked {
+			return AlgorithmPolicy{}, errors.New("denied")
+		}
+		return policy, nil
 	}, CheckCredential: func(_ context.Context, claimed Principal, _ time.Time) error {
 		if revoked || claimed.Participant != "participant:fixture" || len(claimed.Scopes) != 1 || claimed.Scopes[0] != "ledger.apply" {
 			return errors.New("denied")
@@ -121,5 +133,37 @@ func TestParticipantProofRequiresBoundKeyAndShortLifetime(t *testing.T) {
 	revoked = true
 	if _, err = v.Authenticate(context.Background(), valid, "ledger.apply"); err == nil {
 		t.Fatal("revoked key accepted")
+	}
+}
+
+func TestIssuerSignedTokenCannotBeMisclassifiedAsParticipantKey(t *testing.T) {
+	issuerPublic, issuerPrivate, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	participantPublic, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1700000000, 0)
+	fingerprint := sha256.Sum256(participantPublic)
+	principal := Principal{CredentialID: "credential:fixture", Subject: "software:fixture", Participant: "participant:fixture", Tenant: "tenant.test", Issuer: "issuer", Audience: "garden", Scopes: []string{"ledger.apply"}, IssuedAt: now.Unix(), ExpiresAt: now.Add(time.Minute).Unix(), KeyAlgorithm: ParticipantAlgorithmEd25519, KeyFingerprint: hex.EncodeToString(fingerprint[:])}
+	token, err := SignEd25519(principal, issuerPrivate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier := Verifier{PublicKey: issuerPublic, Issuer: "issuer", Audience: "garden", Now: func() time.Time { return now }, CheckCredential: func(_ context.Context, p Principal, _ time.Time) error {
+		if p.AuthKind != AuthKindIssuer || p.AuthAlgorithm != "Ed25519" || p.KeyAlgorithm != "" || p.KeyFingerprint != "" {
+			return errors.New("issuer token misclassified")
+		}
+		return nil
+	}}
+	ctx, err := verifier.Authenticate(context.Background(), token, "ledger.apply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	verified, _ := FromContext(ctx)
+	if verified.AuthKind != AuthKindIssuer || verified.AuthAlgorithm != "Ed25519" || verified.KeyAlgorithm != "" || verified.KeyFingerprint != "" {
+		t.Fatalf("issuer-signed token retained participant metadata: %+v", verified)
 	}
 }

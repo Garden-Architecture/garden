@@ -1,10 +1,12 @@
 package integration
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +14,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -175,6 +179,82 @@ func TestOrganisationGovernedHistory(t *testing.T) {
 		return id, hash
 	}
 	id, _ := apply(create, "approval:create")
+	if os.Getenv("GA_ORGANISATION_PROCESS") == "1" {
+		// Run the actual service binary against these independently provisioned
+		// stores, and reconstruct its context after a process restart.
+		dir, e := os.MkdirTemp("", "garden-org-service-test-")
+		if e != nil {
+			t.Fatal(e)
+		}
+		// The uniquely named synthetic build directory is retained.
+		bin := filepath.Join(dir, "garden-ledger")
+		build := exec.Command("go", "build", "-o", bin, "./cmd/garden-ledger")
+		build.Dir = "../.."
+		if out, e := build.CombinedOutput(); e != nil {
+			t.Fatalf("service build: %v %s", e, out)
+		}
+		for iteration := 0; iteration < 2; iteration++ {
+			c := exec.Command(bin)
+			c.Env = append(os.Environ(), "GARDEN_TARGET_DSN="+od, "GARDEN_PEOPLE_DSN="+pd, "GARDEN_DECISION_DSN="+dd, "GARDEN_TENANT=tenant", "GARDEN_LEDGER_ID=organisation", "GARDEN_ISSUER=issuer", "GARDEN_AUDIENCE=garden", "GARDEN_AUTH_ED25519_PUBLIC_BASE64="+base64.StdEncoding.EncodeToString(pub), "GARDEN_CONTEXT_DISCOVERY=1", "GARDEN_BIND=127.0.0.1:0")
+			pipe, e := c.StdoutPipe()
+			if e != nil {
+				t.Fatal(e)
+			}
+			var stderr bytes.Buffer
+			c.Stderr = &stderr
+			if e = c.Start(); e != nil {
+				t.Fatal(e)
+			}
+			t.Cleanup(func() {
+				if c.ProcessState == nil {
+					_ = c.Process.Signal(syscall.SIGTERM)
+					_ = c.Wait()
+				}
+			})
+			line, e := bufio.NewReader(pipe).ReadString('\n')
+			if e != nil || !strings.HasPrefix(line, "listening ") {
+				_ = c.Wait()
+				t.Fatalf("service startup: %v %s", e, stderr.String())
+			}
+			base := "http://" + strings.TrimSpace(strings.TrimPrefix(line, "listening "))
+			req, e := http.NewRequest("GET", base+"/v1/ledgers/organisation/node?id=goal%3Aa", nil)
+			if e != nil {
+				t.Fatal(e)
+			}
+			req.Header.Set("Authorization", "Bearer "+actorToken)
+			response, e := http.DefaultClient.Do(req)
+			if e != nil {
+				t.Fatal(e)
+			}
+			response.Body.Close()
+			if response.StatusCode != http.StatusOK {
+				t.Fatalf("service read after start %d: %d", iteration, response.StatusCode)
+			}
+			query, _ := json.Marshal(map[string]interface{}{"kind": "organisation-goal", "authority": "grant:observer", "purpose": "organisation-navigation", "limit": 10})
+			req, e = http.NewRequest("POST", base+"/v1/ledgers/organisation/context-records", bytes.NewReader(query))
+			if e != nil {
+				t.Fatal(e)
+			}
+			req.Header.Set("Authorization", "Bearer "+actorToken)
+			response, e = http.DefaultClient.Do(req)
+			if e != nil {
+				t.Fatal(e)
+			}
+			var discovered map[string]interface{}
+			_ = json.NewDecoder(response.Body).Decode(&discovered)
+			response.Body.Close()
+			nodes, _ := discovered["nodes"].([]interface{})
+			if response.StatusCode != http.StatusOK || len(nodes) != 1 {
+				t.Fatalf("service discovery after start %d: %d %v", iteration, response.StatusCode, discovered)
+			}
+			if e = c.Process.Signal(syscall.SIGTERM); e != nil {
+				t.Fatal(e)
+			}
+			if e = c.Wait(); e != nil {
+				t.Fatalf("service shutdown: %v %s", e, stderr.String())
+			}
+		}
+	}
 	if status, value := request("GET", "operation?plan_id="+url.QueryEscape(id), nil, actorToken); status != 200 || value["plan_id"] != id {
 		t.Fatalf("receipt: %d %v", status, value)
 	}
@@ -269,7 +349,7 @@ func TestOrganisationGovernedHistory(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			raw = bytes.ReplaceAll(raw, []byte(`"garden.synthetic.example"`), []byte(`"tenant"`))
+			raw = bytes.ReplaceAll(raw, []byte(`"garden.named.candidate"`), []byte(`"tenant"`))
 			var input struct {
 				Intents []domain.Intent `json:"intents"`
 			}
@@ -459,7 +539,7 @@ if(out.sources.product.state!=='fresh'||out.sources.organisation.state!=='fresh'
 		}
 		runtime := exec.Command("node", "./dist/domains/product/explorer-runtime-cli.js")
 		runtime.Dir = "../../components/registry"
-		runtime.Env = append(os.Environ(), "GARDEN_TENANT=tenant", "GARDEN_PRODUCT_API="+productServer.URL, "GARDEN_ORGANISATION_API="+server.URL, "GARDEN_EXPLORER_STATE_DIR="+identityClientTempDir(t), "GARDEN_PARTICIPANT_TOKEN="+productToken, "GARDEN_PARTICIPANT_PROOF_COMMAND=", "GARDEN_PARTICIPANT_KEY=", "GARDEN_PARTICIPANT_BINDING=", "GARDEN_ORGANISATION_TOKEN="+actorToken, "GARDEN_ORGANISATION_PROOF_COMMAND=", "GARDEN_ORGANISATION_KEY=", "GARDEN_ORGANISATION_BINDING=", "GARDEN_PRODUCT_OBSERVE_GRANT=grant:product-observer", "GARDEN_ORGANISATION_OBSERVE_GRANT=grant:observer")
+		runtime.Env = append(os.Environ(), "GARDEN_EXPLORER_ACCESS_MODE=ledger-wide-legacy", "GARDEN_TENANT=tenant", "GARDEN_PRODUCT_API="+productServer.URL, "GARDEN_ORGANISATION_API="+server.URL, "GARDEN_EXPLORER_STATE_DIR="+identityClientTempDir(t), "GARDEN_PARTICIPANT_TOKEN="+productToken, "GARDEN_PARTICIPANT_PROOF_COMMAND=", "GARDEN_PARTICIPANT_KEY=", "GARDEN_PARTICIPANT_BINDING=", "GARDEN_ORGANISATION_TOKEN="+actorToken, "GARDEN_ORGANISATION_PROOF_COMMAND=", "GARDEN_ORGANISATION_KEY=", "GARDEN_ORGANISATION_BINDING=", "GARDEN_PRODUCT_OBSERVE_GRANT=grant:product-observer", "GARDEN_ORGANISATION_OBSERVE_GRANT=grant:observer")
 		runtime.Stdin = bytes.NewBufferString(`{"action":"organisation","reference":{"tenant":"tenant","ledger":"product","id":"organisation-perspective"},"purpose":"organisation-navigation"}`)
 		runtimeOutput, err := runtime.CombinedOutput()
 		if err != nil {
@@ -587,5 +667,8 @@ if(out.sources.product.state!=='fresh'||out.sources.organisation.state!=='fresh'
 	}
 	if status, _ := request("GET", "node?id=goal%3Aa", nil, actorToken); status != http.StatusForbidden {
 		t.Fatalf("revoked credential read: %d", status)
+	}
+	if os.Getenv("GA_ORGANISATION_RESTORE") == "1" {
+		verifyOrganisationRestore(t, pd, dd, od, td)
 	}
 }

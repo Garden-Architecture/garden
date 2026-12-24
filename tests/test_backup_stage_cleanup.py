@@ -79,7 +79,7 @@ docker_local() {
  case "$1 $2" in
   'inspect --format') case "$3" in *Running*) echo true;; *) echo "$profile";; esac;;
   'port '*) echo 127.0.0.1:43210;;
-  'exec '*) case "$3" in psql) case "$*" in *max\(seq\)*) echo 1;; *) :;; esac;; pg_dump) echo synthetic-dump;; esac;;
+  'exec '*) case "$3" in psql) case "$*" in *pg_stat_activity*|*pg_namespace*) echo 0;; *max\(seq\)*) echo 1;; *) :;; esac;; pg_dump) echo synthetic-dump;; esac;;
  esac
 }
 ''' + branch

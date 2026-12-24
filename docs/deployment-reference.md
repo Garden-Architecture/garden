@@ -1,6 +1,6 @@
 # Deployment references and operational limits
 
-These are review artefacts for an experimental implementation, not a supported production installation. Containers are optional deployment mechanisms; they are not part of the Kernel or Ledger contract. The owner has not approved a public repository, image publication, paid hosting, or import of actual Product context.
+These are review artefacts for an experimental implementation, not a supported production installation. Containers are optional deployment mechanisms; they are not part of the Kernel or Ledger contract. Publication of the source does not approve image publication, paid hosting, operational deployment or import of actual Product context.
 
 ## Images and local demonstration
 
@@ -46,7 +46,7 @@ The request boundary authenticates first, resolves connection permission from cu
 
 An explicit connection or participant denial returns `403` and is classified as restricted by the participant client, which withholds a previously retained view until an authorised refresh succeeds. Failure to evaluate People authority returns `503`; the participant may retain its last working set as explicitly stale, but Gate authorisation still fails closed and no effect is permitted. Transport availability is not evidence that access remains current. Independent Ledger commits do not form one distributed transaction; the recorded position shows what was checked, not a guarantee against a later concurrent revocation.
 
-This is an opt-in experimental whole-Ledger boundary. It does not yet implement fine-grained disclosure, an operational Trusted Connection lifecycle UI, delegated management policy beyond the existing manager grant, cross-host transport, a tested operational hosted Compose arrangement or generalized cross-domain semantics. The default is off for existing synthetic compatibility; a deployment requiring connection enforcement must explicitly enable it and must not infer enforcement merely from a private network or an OAuth credential. The admin endpoint is available only in the existing protected local-owner administration profile, under its separate manager credential and TLS restrictions.
+Connection enforcement is an opt-in experimental boundary. Separate opt-in scoped observation endpoints provide exact-resource disclosure under independent Product, Organisation, Decision and Material authority; that does not make this connection boundary itself fine-grained or establish an operational Trusted Connection lifecycle UI, delegated management policy beyond the existing manager grant, cross-host transport, a tested operational hosted Compose arrangement or generalized cross-domain semantics. The default is off for existing synthetic compatibility; a deployment requiring connection enforcement must explicitly enable it and must not infer enforcement merely from a private network or an OAuth credential. The admin endpoint is available only in the existing protected local-owner administration profile, under its separate manager credential and TLS restrictions.
 
 ### Hosted security candidate
 

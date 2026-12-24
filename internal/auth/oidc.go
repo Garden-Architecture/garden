@@ -31,6 +31,10 @@ type ExternalIdentity struct {
 // return an error when the binding is missing, revoked, ambiguous or unusable.
 type ExternalIdentityResolver func(context.Context, string, string, time.Time) (ExternalIdentity, error)
 
+// AlgorithmPolicyResolver resolves current governed policy for this issuer.
+// Returning an error must not be interpreted as permission or a fallback.
+type AlgorithmPolicyResolver func(context.Context, string, time.Time) (AlgorithmPolicy, error)
+
 // OIDCAccessTokenAuthenticator verifies RFC 9068-style JWT access tokens with
 // issuer discovery and a rotating JWKS. Opaque access tokens require a separate
 // introspection adapter; OIDC ID tokens are deliberately rejected here.
@@ -41,12 +45,22 @@ type OIDCAccessTokenAuthenticator struct {
 	resolve  ExternalIdentityResolver
 	now      func() time.Time
 	dpop     *dpopProofVerifier
+	policy   AlgorithmPolicyResolver
 }
 
 // NewOIDCAccessTokenAuthenticator discovers the configured issuer and prepares
 // a verifier. Discovery and key retrieval use a bounded HTTP client.
 func NewOIDCAccessTokenAuthenticator(ctx context.Context, issuer, audience string, resolve ExternalIdentityResolver, now func() time.Time) (*OIDCAccessTokenAuthenticator, error) {
-	return newOIDCAccessTokenAuthenticator(ctx, issuer, audience, resolve, now)
+	return newOIDCAccessTokenAuthenticator(ctx, issuer, audience, resolve, now, nil)
+}
+
+// NewPolicyOIDCAccessTokenAuthenticator requires an explicit current policy.
+// It is opt-in until its composition and governed policy source are reviewed.
+func NewPolicyOIDCAccessTokenAuthenticator(ctx context.Context, issuer, audience string, resolve ExternalIdentityResolver, policy AlgorithmPolicyResolver, now func() time.Time) (*OIDCAccessTokenAuthenticator, error) {
+	if policy == nil {
+		return nil, errors.New("authentication algorithm policy required")
+	}
+	return newOIDCAccessTokenAuthenticator(ctx, issuer, audience, resolve, now, policy)
 }
 
 // NewDPoPAccessTokenAuthenticator requires RFC 9449 sender-constrained access
@@ -54,7 +68,7 @@ func NewOIDCAccessTokenAuthenticator(ctx context.Context, issuer, audience strin
 // the same authority. A nonce source is optional; when supplied, every proof
 // must carry a valid nonce and failures request a fresh challenge.
 func NewDPoPAccessTokenAuthenticator(ctx context.Context, issuer, audience string, resolve ExternalIdentityResolver, replay DPoPReplayStore, nonces DPoPNonceSource, now func() time.Time) (*OIDCAccessTokenAuthenticator, error) {
-	authenticator, err := newOIDCAccessTokenAuthenticator(ctx, issuer, audience, resolve, now)
+	authenticator, err := newOIDCAccessTokenAuthenticator(ctx, issuer, audience, resolve, now, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +80,24 @@ func NewDPoPAccessTokenAuthenticator(ctx context.Context, issuer, audience strin
 	return authenticator, nil
 }
 
-func newOIDCAccessTokenAuthenticator(ctx context.Context, issuer, audience string, resolve ExternalIdentityResolver, now func() time.Time) (*OIDCAccessTokenAuthenticator, error) {
+// NewPolicyDPoPAccessTokenAuthenticator requires an explicit proof policy and
+// the same shared replay protection as the existing DPoP path.
+func NewPolicyDPoPAccessTokenAuthenticator(ctx context.Context, issuer, audience string, resolve ExternalIdentityResolver, policy AlgorithmPolicyResolver, replay DPoPReplayStore, nonces DPoPNonceSource, now func() time.Time) (*OIDCAccessTokenAuthenticator, error) {
+	if policy == nil {
+		return nil, errors.New("authentication algorithm policy required")
+	}
+	a, err := newOIDCAccessTokenAuthenticator(ctx, issuer, audience, resolve, now, policy)
+	if err != nil {
+		return nil, err
+	}
+	a.dpop, err = newDPoPProofVerifier(replay, nonces)
+	if err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+func newOIDCAccessTokenAuthenticator(ctx context.Context, issuer, audience string, resolve ExternalIdentityResolver, now func() time.Time, policy AlgorithmPolicyResolver) (*OIDCAccessTokenAuthenticator, error) {
 	if ctx == nil || issuer == "" || audience == "" || resolve == nil || now == nil {
 		return nil, errors.New("OIDC authentication unavailable")
 	}
@@ -95,12 +126,16 @@ func newOIDCAccessTokenAuthenticator(ctx context.Context, issuer, audience strin
 	// The remote key set uses this context for refresh requests. The client
 	// timeout remains the bound on those requests after discovery.
 	keyContext := oidc.ClientContext(context.Background(), client)
+	algorithms := []string{"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"}
+	if policy != nil {
+		algorithms = []string{"ES256", "ML-DSA-65"}
+	}
 	verifier := provider.VerifierContext(keyContext, &oidc.Config{
 		ClientID:             audience,
-		SupportedSigningAlgs: []string{"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"},
+		SupportedSigningAlgs: algorithms,
 		Now:                  now,
 	})
-	return &OIDCAccessTokenAuthenticator{issuer: issuer, audience: audience, verifier: verifier, resolve: resolve, now: now}, nil
+	return &OIDCAccessTokenAuthenticator{issuer: issuer, audience: audience, verifier: verifier, resolve: resolve, now: now, policy: policy}, nil
 }
 
 // Discovery can advertise a JWKS endpoint at a different origin. Enforce the
@@ -149,6 +184,30 @@ func (a *OIDCAccessTokenAuthenticator) AuthenticateRequest(r *http.Request, scop
 	if err != nil || verified.Subject == "" || verified.IssuedAt.IsZero() || verified.Expiry.IsZero() {
 		return nil, errors.New("invalid credential")
 	}
+	now := a.now()
+	var verifiedPolicy, verifiedAlgorithm, verifiedProofAlgorithm string
+	var resolvedPolicy AlgorithmPolicy
+	if a.policy != nil {
+		// The JOSE header belongs to the exact token whose signature was just
+		// verified. Never derive permission from the header or issuer metadata.
+		parts := strings.Split(token, ".")
+		raw, err := base64.RawURLEncoding.DecodeString(parts[0])
+		var header struct {
+			Algorithm string `json:"alg"`
+		}
+		if err != nil || json.Unmarshal(raw, &header) != nil {
+			return nil, errors.New("invalid credential")
+		}
+		policy, err := a.policy(r.Context(), verified.Issuer, now)
+		if err != nil {
+			return nil, fmt.Errorf("%w: authentication policy", ErrAuthenticationUnavailable)
+		}
+		if err := policy.CheckTokenAlgorithm(header.Algorithm, now); err != nil {
+			return nil, errors.New("authentication policy denied")
+		}
+		verifiedPolicy, verifiedAlgorithm = policy.Version, header.Algorithm
+		resolvedPolicy = policy
+	}
 	var claims struct {
 		Scope     string          `json:"scope"`
 		Scp       []string        `json:"scp"`
@@ -173,7 +232,6 @@ func (a *OIDCAccessTokenAuthenticator) AuthenticateRequest(r *http.Request, scop
 	if err != nil || !containsScope(tokenScopes, scope) {
 		return nil, errors.New("scope denied")
 	}
-	now := a.now()
 	// go-oidc permits five minutes of nbf leeway for ID-token providers.
 	// Access to a Ledger must not begin before the token's stated validity.
 	if claims.NotBefore != nil {
@@ -204,20 +262,29 @@ func (a *OIDCAccessTokenAuthenticator) AuthenticateRequest(r *http.Request, scop
 	}
 	permitted := intersectScopes(tokenScopes, allowed)
 	if a.dpop != nil {
-		if err = a.dpop.Verify(r.Context(), r, token, confirmation.JKT, now); err != nil {
+		if a.policy != nil {
+			verifiedProofAlgorithm, err = a.dpop.VerifyPolicy(r.Context(), r, token, confirmation.JKT, now, resolvedPolicy)
+		} else {
+			err = a.dpop.Verify(r.Context(), r, token, confirmation.JKT, now)
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
 	principal := Principal{
-		CredentialID: binding.BindingID,
-		Subject:      verified.Subject,
-		Participant:  binding.Participant,
-		Tenant:       binding.Tenant,
-		Issuer:       verified.Issuer,
-		Audience:     a.audience,
-		Scopes:       permitted,
-		IssuedAt:     verified.IssuedAt.Unix(),
-		ExpiresAt:    verified.Expiry.Unix(),
+		AuthKind:           AuthKindOIDC,
+		AuthProofAlgorithm: verifiedProofAlgorithm,
+		AuthPolicy:         verifiedPolicy,
+		AuthAlgorithm:      verifiedAlgorithm,
+		CredentialID:       binding.BindingID,
+		Subject:            verified.Subject,
+		Participant:        binding.Participant,
+		Tenant:             binding.Tenant,
+		Issuer:             verified.Issuer,
+		Audience:           a.audience,
+		Scopes:             permitted,
+		IssuedAt:           verified.IssuedAt.Unix(),
+		ExpiresAt:          verified.Expiry.Unix(),
 	}
 	return context.WithValue(r.Context(), contextKey{}, principal), nil
 }

@@ -72,3 +72,25 @@ func TestHostedProfileRequiresAuthenticationConnectionAndTLS(t *testing.T) {
 		}
 	}
 }
+
+func TestProductObservationRequiresIndependentAuthenticationAndConnection(t *testing.T) {
+	for _, tc := range []struct {
+		enabled    bool
+		ledger     string
+		connection bool
+		mode       string
+		public     bool
+		allowed    bool
+	}{
+		{false, "organisation", false, "legacy", false, true},
+		{true, "product", true, "oidc", false, true},
+		{true, "product", true, "legacy", true, true},
+		{true, "product", false, "oidc", false, false},
+		{true, "product", true, "legacy", false, false},
+		{true, "organisation", true, "oidc", false, false},
+	} {
+		if got := validateProductObservation(tc.enabled, tc.ledger, tc.connection, tc.mode, tc.public) == nil; got != tc.allowed {
+			t.Errorf("observation configuration %+v: allowed %v", tc, got)
+		}
+	}
+}

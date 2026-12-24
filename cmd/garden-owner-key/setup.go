@@ -11,23 +11,43 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"time"
 
 	"garden.local/architecture/internal/auth"
 	"garden.local/architecture/internal/domain"
+	"garden.local/architecture/internal/localgarden"
 )
 
 type setupStep struct {
 	ID           string                 `json:"id"`
 	Endpoint     string                 `json:"endpoint"`
+	ManagerGrant string                 `json:"manager_grant,omitempty"`
 	Payload      json.RawMessage        `json:"payload"`
 	Expected     map[string]interface{} `json:"expected"`
+	Changes      []setupChange          `json:"changes,omitempty"`
 	ChangeKind   string                 `json:"change_kind,omitempty"`
 	Attempted    bool                   `json:"attempted"`
 	Confirmed    bool                   `json:"confirmed"`
 	EvidenceKind string                 `json:"evidence_kind,omitempty"`
 	Evidence     json.RawMessage        `json:"evidence,omitempty"`
 }
+
+// setupChange describes one exact change expected in a multi-change operation.
+// It is intentionally narrow: existing single-change steps continue to use
+// Expected and ChangeKind unchanged.
+type setupChange struct {
+	Kind       string                 `json:"kind"`
+	NodeID     string                 `json:"node_id,omitempty"`
+	LinkID     string                 `json:"link_id,omitempty"`
+	Title      string                 `json:"title,omitempty"`
+	Meta       map[string]interface{} `json:"meta,omitempty"`
+	FromNodeID string                 `json:"from_node_id,omitempty"`
+	ToNodeID   string                 `json:"to_node_id,omitempty"`
+	LinkType   string                 `json:"link_type,omitempty"`
+	Revoked    bool                   `json:"revoked,omitempty"`
+}
+
 type setupState struct {
 	Service                string      `json:"service"`
 	CertificateFingerprint string      `json:"certificate_fingerprint"`
@@ -72,9 +92,18 @@ func saveNamedSetup(dir, name string, state setupState, initial bool) error {
 		if err = os.Link(temp, path); err != nil {
 			return err
 		}
-		return os.Remove(temp)
+		if err = os.Remove(temp); err != nil {
+			return err
+		}
+	} else if err = os.Rename(temp, path); err != nil {
+		return err
 	}
-	return os.Rename(temp, path)
+	parent, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	return parent.Sync()
 }
 
 func loadSetup(dir string) (setupState, error) {
@@ -102,6 +131,13 @@ func loadNamedSetup(dir, name string) (setupState, error) {
 }
 
 func ownerProfile(dir string) (tenant, issuer, audience string) {
+	if name, ok := strings.CutPrefix(filepath.Base(dir), ".garden-owner-named-"); ok {
+		profile, err := localgarden.Named(name)
+		if err == nil {
+			return profile.Tenant, profile.Issuer, profile.Audience
+		}
+		return "", "", ""
+	}
 	if filepath.Base(dir) == ".garden-owner-architecture" {
 		return "garden.architecture", "local-architecture-issuer", "garden-local-architecture"
 	}
@@ -118,11 +154,34 @@ func setupRequest(service, cert, endpoint string, payload interface{}) ([]byte, 
 }
 
 func reconcileSetup(ctx context.Context, dir, name, service, cert string, key ed25519.PrivateKey, now time.Time, state *setupState) error {
+	return reconcileSetupMode(ctx, dir, name, service, cert, key, now, state, true)
+}
+
+func reconcileSetupMode(ctx context.Context, dir, name, service, cert string, key ed25519.PrivateKey, now time.Time, state *setupState, dispatch bool) error {
 	tenant, issuer, audience := ownerProfile(dir)
 	for i := range state.Steps {
 		step := &state.Steps[i]
+		manager := step.ManagerGrant
+		if manager == "" {
+			manager = "grant:owner-manager"
+		}
 		if step.Attempted {
-			request := adminCallRequest{Service: service, CertificateFile: cert, Endpoint: "/v1/administration/authority", Tenant: tenant, Issuer: issuer, Audience: audience, Subject: "owner:local", Participant: "person:owner", ManagerGrant: "grant:owner-manager", RecordID: step.ID}
+			if len(step.Changes) != 0 {
+				switch step.Endpoint {
+				case "/v1/administration/connections":
+					if err := reconcileConnectionStep(ctx, dir, name, service, cert, key, now, state, step, manager); err != nil {
+						return err
+					}
+				case "/v1/administration/participants":
+					if err := reconcileParticipantStep(ctx, dir, name, service, cert, key, now, state, step, manager); err != nil {
+						return err
+					}
+				default:
+					return fmt.Errorf("administration state conflicts; no change attempted")
+				}
+				continue
+			}
+			request := adminCallRequest{Service: service, CertificateFile: cert, Endpoint: "/v1/administration/authority", Tenant: tenant, Issuer: issuer, Audience: audience, Subject: "owner:local", Participant: "person:owner", ManagerGrant: manager, RecordID: step.ID}
 			data, _ := json.Marshal(request)
 			result, e := callAdmin(ctx, key, bytes.NewReader(data), now)
 			if e != nil {
@@ -147,6 +206,23 @@ func reconcileSetup(ctx context.Context, dir, name, service, cert string, key ed
 			}
 			continue
 		}
+		if !dispatch {
+			continue
+		}
+		if len(step.Changes) != 0 {
+			switch step.Endpoint {
+			case "/v1/administration/connections":
+				if _, _, ok := setupStepConnectionIDs(step); !ok {
+					return fmt.Errorf("administration state conflicts; no change attempted")
+				}
+			case "/v1/administration/participants":
+				if !setupParticipantChangesValid(step.Changes) {
+					return fmt.Errorf("administration state conflicts; no change attempted")
+				}
+			default:
+				return fmt.Errorf("administration state conflicts; no change attempted")
+			}
+		}
 		step.Attempted = true
 		if err := saveNamedSetup(dir, name, *state, false); err != nil {
 			return err
@@ -158,6 +234,19 @@ func reconcileSetup(ctx context.Context, dir, name, service, cert string, key ed
 		result, e := callAdmin(ctx, key, bytes.NewReader(data), now)
 		if e != nil {
 			return fmt.Errorf("administration outcome is uncertain; recorded state retained")
+		}
+		if len(step.Changes) != 0 {
+			var operation domain.Operation
+			if json.Unmarshal(result, &operation) != nil || !setupOperationMatches(operation, step.Changes) {
+				return fmt.Errorf("administration receipt conflicts; retained state requires reconciliation")
+			}
+			step.Confirmed = true
+			step.EvidenceKind = "operation-receipt"
+			step.Evidence = append(json.RawMessage(nil), result...)
+			if e = saveNamedSetup(dir, name, *state, false); e != nil {
+				return e
+			}
+			continue
 		}
 		var operation domain.Operation
 		expectedKind := step.ChangeKind
@@ -181,6 +270,266 @@ func reconcileSetup(ctx context.Context, dir, name, service, cert string, key ed
 		}
 	}
 	return nil
+}
+
+func reconcileConnectionStep(ctx context.Context, dir, name, service, cert string, key ed25519.PrivateKey, now time.Time, state *setupState, step *setupStep, manager string) error {
+	tenant, issuer, audience := ownerProfile(dir)
+	nodeID, linkID, ok := setupStepConnectionIDs(step)
+	if !ok || step.Endpoint != "/v1/administration/connections" {
+		return fmt.Errorf("connection reconciliation unavailable; no retry performed")
+	}
+	request := adminCallRequest{Service: service, CertificateFile: cert, Endpoint: "/v1/administration/authority-history", Tenant: tenant, Issuer: issuer, Audience: audience, Subject: "owner:local", Participant: "person:owner", ManagerGrant: manager, NodeID: nodeID, LinkID: linkID}
+	data, err := json.Marshal(request)
+	if err != nil {
+		return fmt.Errorf("connection reconciliation unavailable; no retry performed")
+	}
+	result, err := callAdmin(ctx, key, bytes.NewReader(data), now)
+	if err != nil {
+		return fmt.Errorf("previous administration outcome is uncertain; no retry performed")
+	}
+	var operations []domain.Operation
+	if json.Unmarshal(result, &operations) != nil || operations == nil {
+		return fmt.Errorf("previous administration outcome is uncertain; no retry performed")
+	}
+	if len(operations) == 0 || !setupOperationMatches(operations[0], step.Changes) {
+		return fmt.Errorf("previous administration outcome is uncertain; no retry performed")
+	}
+	var matched []domain.Operation
+	for _, operation := range operations {
+		if setupOperationMatches(operation, step.Changes) {
+			matched = append(matched, operation)
+		}
+	}
+	if len(matched) != 1 {
+		return fmt.Errorf("previous administration outcome is uncertain; no retry performed")
+	}
+	evidence, err := json.Marshal(matched[0])
+	if err != nil {
+		return fmt.Errorf("connection reconciliation failed")
+	}
+	step.Confirmed = true
+	step.EvidenceKind = "authority-history"
+	step.Evidence = evidence
+	return saveNamedSetup(dir, name, *state, false)
+}
+
+func reconcileParticipantStep(ctx context.Context, dir, name, service, cert string, key ed25519.PrivateKey, now time.Time, state *setupState, step *setupStep, manager string) error {
+	tenant, issuer, audience := ownerProfile(dir)
+	if !setupParticipantChangesValid(step.Changes) || step.Endpoint != "/v1/administration/participants" {
+		return fmt.Errorf("participant reconciliation unavailable; no retry performed")
+	}
+	request := adminCallRequest{Service: service, CertificateFile: cert, Endpoint: "/v1/administration/authority-history", Tenant: tenant, Issuer: issuer, Audience: audience, Subject: "owner:local", Participant: "person:owner", ManagerGrant: manager, NodeID: step.ID}
+	data, err := json.Marshal(request)
+	if err != nil {
+		return fmt.Errorf("participant reconciliation unavailable; no retry performed")
+	}
+	result, err := callAdmin(ctx, key, bytes.NewReader(data), now)
+	if err != nil {
+		return fmt.Errorf("previous administration outcome is uncertain; no retry performed")
+	}
+	var operations []domain.Operation
+	if json.Unmarshal(result, &operations) != nil || operations == nil {
+		return fmt.Errorf("previous administration outcome is uncertain; no retry performed")
+	}
+	if len(operations) == 0 || !setupOperationMatches(operations[0], step.Changes) {
+		return fmt.Errorf("previous administration outcome is uncertain; no retry performed")
+	}
+	var matched []domain.Operation
+	for _, operation := range operations {
+		if setupOperationMatches(operation, step.Changes) {
+			matched = append(matched, operation)
+		}
+	}
+	if len(matched) != 1 {
+		return fmt.Errorf("previous administration outcome is uncertain; no retry performed")
+	}
+	evidence, err := json.Marshal(matched[0])
+	if err != nil {
+		return fmt.Errorf("participant reconciliation failed")
+	}
+	step.Confirmed = true
+	step.EvidenceKind = "authority-history"
+	step.Evidence = evidence
+	return saveNamedSetup(dir, name, *state, false)
+}
+
+func setupParticipantChangesValid(changes []setupChange) bool {
+	if len(changes) != 1 {
+		return false
+	}
+	change := changes[0]
+	if change.NodeID == "" || change.Title == "" || change.Meta == nil || strings.HasPrefix(change.NodeID, "connection:") {
+		return false
+	}
+	kind, _ := change.Meta["kind"].(string)
+	tenant, _ := change.Meta["tenant"].(string)
+	status, _ := change.Meta["status"].(string)
+	if kind != "participant" || tenant == "" {
+		return false
+	}
+	switch change.Kind {
+	case domain.ChangeCreateNode:
+		granting, _ := change.Meta["granting_authority"].(string)
+		recordedBy, _ := change.Meta["recorded_by"].(string)
+		return !change.Revoked && status == "active" && granting != "" && recordedBy == "person:owner"
+	case domain.ChangeAmendNode:
+		managing, _ := change.Meta["management_authority"].(string)
+		return change.Revoked && status == "revoked" && managing != ""
+	default:
+		return false
+	}
+}
+
+func setupStepConnectionIDs(step *setupStep) (string, string, bool) {
+	if step == nil || !setupConnectionChangesValid(step.Changes) {
+		return "", "", false
+	}
+	var nodeID, linkID string
+	for _, change := range step.Changes {
+		switch change.Kind {
+		case domain.ChangeCreateNode, domain.ChangeAmendNode:
+			if nodeID != "" || change.NodeID == "" {
+				return "", "", false
+			}
+			nodeID = change.NodeID
+		case domain.ChangeCreateLink, domain.ChangeRetireLink:
+			if linkID != "" || change.LinkID == "" {
+				return "", "", false
+			}
+			linkID = change.LinkID
+		default:
+			return "", "", false
+		}
+	}
+	return nodeID, linkID, nodeID != "" && linkID != "" && step.ID == nodeID
+}
+
+func setupConnectionChangesValid(changes []setupChange) bool {
+	if len(changes) != 2 {
+		return false
+	}
+	var node, link *setupChange
+	for i := range changes {
+		change := &changes[i]
+		switch change.Kind {
+		case domain.ChangeCreateNode, domain.ChangeAmendNode:
+			if node != nil || change.NodeID == "" || !strings.HasPrefix(change.NodeID, "connection:") || change.Title != "Trusted Connection" || change.Meta == nil {
+				return false
+			}
+			node = change
+		case domain.ChangeCreateLink, domain.ChangeRetireLink:
+			if link != nil || change.LinkID == "" {
+				return false
+			}
+			link = change
+		default:
+			return false
+		}
+	}
+	if node == nil || link == nil || link.LinkID != "link:connection:"+strings.TrimPrefix(node.NodeID, "connection:") {
+		return false
+	}
+	switch node.Kind {
+	case domain.ChangeCreateNode:
+		return link.Kind == domain.ChangeCreateLink && link.FromNodeID == node.NodeID && link.ToNodeID != "" && node.Meta["participant"] == link.ToNodeID && link.Meta["tenant"] == node.Meta["tenant"] && link.LinkType == "connects-participant" && node.Meta["status"] == "active"
+	case domain.ChangeAmendNode:
+		return link.Kind == domain.ChangeRetireLink && node.Revoked && node.Meta["status"] == "revoked"
+	default:
+		return false
+	}
+}
+
+func setupOperationMatches(operation domain.Operation, expected []setupChange) bool {
+	if operation.Validate() != nil || operation.ActorID != "person:owner" || len(operation.Changes) != len(expected) || len(expected) == 0 {
+		return false
+	}
+	used := make([]bool, len(operation.Changes))
+	for _, want := range expected {
+		found := -1
+		for i, actual := range operation.Changes {
+			if used[i] || !setupChangeMatches(actual, want) {
+				continue
+			}
+			if found != -1 {
+				return false
+			}
+			found = i
+		}
+		if found == -1 {
+			return false
+		}
+		used[found] = true
+	}
+	return true
+}
+
+func setupChangeMatches(actual domain.Change, want setupChange) bool {
+	if actual.Kind != want.Kind || actual.Payload == nil {
+		return false
+	}
+	switch want.Kind {
+	case domain.ChangeCreateNode, domain.ChangeAmendNode:
+		if want.NodeID == "" || actual.Payload["node_id"] != want.NodeID {
+			return false
+		}
+		if want.Title != "" && actual.Payload["title"] != want.Title {
+			return false
+		}
+		meta, ok := actual.Payload["meta"].(map[string]interface{})
+		if !ok || !setupMetaMatches(meta, want.Meta, want.Revoked) {
+			return false
+		}
+		return setupPayloadHasOnly(actual.Payload, "node_id", "title", "meta")
+	case domain.ChangeCreateLink:
+		if want.LinkID == "" || actual.Payload["link_id"] != want.LinkID || actual.Payload["from_node_id"] != want.FromNodeID || actual.Payload["to_node_id"] != want.ToNodeID || actual.Payload["type"] != want.LinkType {
+			return false
+		}
+		meta, ok := actual.Payload["meta"].(map[string]interface{})
+		return ok && setupMetaMatches(meta, want.Meta, false) && setupPayloadHasOnly(actual.Payload, "link_id", "from_node_id", "to_node_id", "type", "meta")
+	case domain.ChangeRetireLink:
+		return want.LinkID != "" && actual.Payload["link_id"] == want.LinkID && setupPayloadHasOnly(actual.Payload, "link_id")
+	default:
+		return false
+	}
+}
+
+func setupMetaMatches(actual, expected map[string]interface{}, revoked bool) bool {
+	if expected == nil {
+		return false
+	}
+	allowedExtra := 0
+	if revoked {
+		allowedExtra = 2
+		if value, ok := actual["revoked_at"].(string); !ok {
+			return false
+		} else if _, err := time.Parse(time.RFC3339Nano, value); err != nil {
+			return false
+		}
+		if actual["revoked_by"] != "person:owner" {
+			return false
+		}
+	}
+	if len(actual) != len(expected)+allowedExtra {
+		return false
+	}
+	for field, value := range expected {
+		if !reflect.DeepEqual(actual[field], value) {
+			return false
+		}
+	}
+	return true
+}
+
+func setupPayloadHasOnly(payload map[string]interface{}, allowed ...string) bool {
+	if len(payload) != len(allowed) {
+		return false
+	}
+	for _, key := range allowed {
+		if _, ok := payload[key]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func ensureToken(ctx context.Context, dir, name string, principal auth.Principal, key ed25519.PrivateKey, now time.Time) error {
@@ -233,7 +582,7 @@ func setupOwner(ctx context.Context, dir, service, cert, fingerprint string, key
 func setupOwnerNamed(ctx context.Context, dir, service, cert, fingerprint string, key ed25519.PrivateKey, now time.Time, setupName, tokenName string) error {
 	tenant, issuer, audience := ownerProfile(dir)
 	scopes := []string{"ledger.plan", "ledger.apply", "ledger.read:product"}
-	if tenant == "garden.architecture" {
+	if tenant == "garden.architecture" || strings.HasPrefix(tenant, "garden.named.") {
 		scopes = append(scopes, "ledger.audit-identities:product", "ledger.stage-material:product")
 	}
 	state, err := loadNamedSetup(dir, setupName)

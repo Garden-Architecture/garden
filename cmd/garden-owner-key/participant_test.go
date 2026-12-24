@@ -74,7 +74,7 @@ func TestSyntheticParticipantEnrollmentIsScopedAndRetryable(t *testing.T) {
 			return
 		}
 		meta := map[string]interface{}{"kind": kind, "status": "active", "target_ledger": "product"}
-		for _, name := range []string{"subject", "permission", "participant", "issuer", "audience", "effective_from", "effective_until", "target_resource", "policy_version", "allowed_resources", "allowed_increments", "participant_public_key"} {
+		for _, name := range []string{"subject", "permission", "participant", "issuer", "audience", "effective_from", "effective_until", "target_resource", "policy_version", "allowed_resources", "allowed_increments", "participant_public_key", "participant_key_algorithm", "participant_key_fingerprint"} {
 			if value, ok := v[name]; ok {
 				meta[name] = value
 			}

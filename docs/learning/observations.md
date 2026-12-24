@@ -259,7 +259,7 @@ The subsequent synthetic transition candidate makes the rule change an exactly a
 - Classification: architectural learning and implementation-specific evidence; no published standard is amended.
 - Relevant publications: Garden Architecture v0.1 sections 78–83; Ledger / Kernel Standard v0.1 sections 19 and 23.
 - Situation: an upgraded source and a restored Garden have distinct legitimate participant authorities, even when the same human or software participant holds the same public key.
-- Evidence: the owner-approved synthetic v1-to-v3 transition was independently read from source history. A separately bounded source grant enabled a later v3 Work Item and Material operation; each source and recovery binding was accepted only by its own Garden. Protected backup of the new Material remains pending. See `context/test-evidence.md`.
+- Evidence: the owner-approved synthetic v1-to-v3 transition was independently read from source history. A separately bounded source grant enabled a later v3 Work Item and Material operation; each source and recovery binding was accepted only by its own Garden. Protected backup of the new Material remains pending. See ADR 0035 for the synthetic transition scope.
 - Learning and implication: a cryptographic identity alone neither supplies authority nor proves that two Ledger instances share authority. An approval, the validator used for the transition, the validator used for a subsequent effect and the evidence bytes are independently observable facts. Synthetic service URLs, seven-day durations and binding file layout are local implementation choices.
 
 ## 29 November 2026 — Garden authority independent of participant computers
@@ -275,7 +275,7 @@ The subsequent synthetic transition candidate makes the rule change an exactly a
 - Classification: architectural clarification and implementation gap; no published standard is amended.
 - Relevant publications: Garden Architecture v0.1 Runtime Store, Core, Coherence, Garden Gate and Trusted Connection responsibilities; Ledger / Kernel Standard v0.1 authoritative history and effect-boundary requirements.
 - Situation: the owner clarified that a travel laptop is a participant with its own local Runtime Store, Core, relevant Coherence and Gate behaviour, while a separately hosted Linux Garden retains authoritative Ledgers.
-- Evidence: the repository has bounded provisional staging and reconciliation, an independently sourced context assembler and Coherence contracts; it does not yet demonstrate an independently managed laptop runtime or a governed Trusted Connection to a hosted Ledger. See `context/distributed-participation-assessment.md`.
+- Evidence: the repository has bounded provisional staging and reconciliation, an independently sourced context assembler and Coherence contracts; it does not yet demonstrate an independently managed laptop runtime or a governed Trusted Connection to a hosted Ledger.
 - Learning and implication: distributed participant capability and independently hosted authority are complementary. A participant can retain provisional work and locally enforce relevant policy without acquiring authority to bypass the hosted Ledger's current authorisation and validation. A tunnel is a transport choice, not by itself a Trusted Connection; comprehensive offline synchronization need not precede initial Product adoption.
 
 ## 29 November 2026 — Existing deployment separation, not a new direction

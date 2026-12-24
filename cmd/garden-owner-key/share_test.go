@@ -95,6 +95,16 @@ func TestShareRecoveryBindingExcludesPrivateKeys(t *testing.T) {
 	if err != nil || string(data) != `{"credential_id":"synthetic"}` {
 		t.Fatal("wrong binding data")
 	}
+	renewal := "architecture-binding-0123456789abcdef01234567.json"
+	if err := os.WriteFile(filepath.Join(owner, renewal), []byte(`{"credential_id":"renewed"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := shareRecoveryBinding(owner, shared, "participant", renewal, func(string, string) error { return nil }); err != nil {
+		t.Fatalf("renewal binding rejected: %v", err)
+	}
+	if _, err := shareRecoveryBinding(owner, shared, "participant", "architecture-binding-../../issuer.key.json", func(string, string) error { return nil }); err == nil {
+		t.Fatal("unsafe renewal binding accepted")
+	}
 	if _, err = shareRecoveryBinding(owner, shared, "participant", "../issuer.key", func(string, string) error { return nil }); err == nil {
 		t.Fatal("issuer key shared")
 	}
@@ -102,7 +112,7 @@ func TestShareRecoveryBindingExcludesPrivateKeys(t *testing.T) {
 		t.Fatal("failed ACL accepted")
 	}
 	entries, err := os.ReadDir(shared)
-	if err != nil || len(entries) != 1 {
+	if err != nil || len(entries) != 2 {
 		t.Fatal("failed share left an extra file")
 	}
 }

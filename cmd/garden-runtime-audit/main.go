@@ -14,6 +14,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"garden.local/architecture/internal/localgarden"
 )
 
 type runtimeInfo struct {
@@ -69,7 +71,19 @@ func validateRuntime(root string, info runtimeInfo) error {
 }
 
 func allowedRuntimePath(home, root string) bool {
-	for _, name := range []string{".garden-operational-synthetic", ".garden-operational-architecture"} {
+	names := []string{".garden-operational-synthetic", ".garden-operational-architecture"}
+	relative, err := filepath.Rel(home, root)
+	if err == nil {
+		parts := strings.Split(relative, string(os.PathSeparator))
+		if len(parts) > 0 {
+			if suffix, ok := strings.CutPrefix(parts[0], ".garden-service-named-"); ok {
+				if profile, e := localgarden.Named(suffix); e == nil && parts[0] == profile.ServiceDirectory {
+					names = append(names, profile.ServiceDirectory)
+				}
+			}
+		}
+	}
+	for _, name := range names {
 		stateRoot := filepath.Join(home, name)
 		if root == filepath.Join(stateRoot, "runtime") {
 			return true

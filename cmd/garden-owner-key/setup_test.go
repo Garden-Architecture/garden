@@ -21,7 +21,7 @@ import (
 )
 
 func TestOwnerSetupReconcilesLostResponse(t *testing.T) {
-	for _, profile := range []string{"synthetic", "architecture"} {
+	for _, profile := range []string{"synthetic", "architecture", "named"} {
 		t.Run(profile, func(t *testing.T) { testOwnerSetupReconciliation(t, profile) })
 	}
 }
@@ -34,6 +34,9 @@ func testOwnerSetupReconciliation(t *testing.T, profile string) {
 	issuer, audience, ownerDir := "local-synthetic-issuer", "garden-local-synthetic", "owner"
 	if profile == "architecture" {
 		issuer, audience, ownerDir = "local-architecture-issuer", "garden-local-architecture", ".garden-owner-architecture"
+	}
+	if profile == "named" {
+		issuer, audience, ownerDir = "local-garden-candidate-issuer", "garden-local-candidate", ".garden-owner-named-candidate"
 	}
 	verifier := auth.Verifier{PublicKey: public, Issuer: issuer, Audience: audience, Now: func() time.Time { return now }}
 	records := map[string]domain.Node{}
@@ -89,7 +92,7 @@ func testOwnerSetupReconciliation(t *testing.T, profile string) {
 			return
 		}
 		meta := map[string]interface{}{"kind": kind, "status": "active", "target_ledger": "product"}
-		for _, name := range []string{"subject", "permission", "participant", "issuer", "audience", "effective_from", "effective_until", "target_resource", "policy_version", "allowed_resources", "allowed_increments", "participant_public_key"} {
+		for _, name := range []string{"subject", "permission", "participant", "issuer", "audience", "effective_from", "effective_until", "target_resource", "policy_version", "allowed_resources", "allowed_increments", "participant_public_key", "participant_key_algorithm", "participant_key_fingerprint"} {
 			if value, ok := v[name]; ok {
 				meta[name] = value
 			}
@@ -159,7 +162,7 @@ func testOwnerSetupReconciliation(t *testing.T, profile string) {
 	if err != nil || info.Mode().Perm() != 0600 {
 		t.Fatal("owner token unavailable or unsafe")
 	}
-	if profile == "architecture" {
+	if profile == "architecture" || profile == "named" {
 		participant, _, err := ed25519.GenerateKey(rand.Reader)
 		if err != nil {
 			t.Fatal(err)

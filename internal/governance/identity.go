@@ -217,7 +217,7 @@ func bindingScopes(scopes []string, target string) ([]string, error) {
 	seen := map[string]bool{}
 	result := make([]string, 0, len(scopes))
 	for _, scope := range scopes {
-		if seen[scope] || (scope != "ledger.plan" && scope != "ledger.apply" && scope != "ledger.read:"+target && scope != "ledger.audit-identities:"+target && scope != "ledger.stage-material:"+target) {
+		if seen[scope] || !allowedTargetScope(scope, target) {
 			return nil, fmt.Errorf("identity binding scope outside target")
 		}
 		seen[scope] = true

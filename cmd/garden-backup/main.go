@@ -3,12 +3,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"os/user"
@@ -20,11 +22,35 @@ import (
 	"time"
 
 	"garden.local/architecture/internal/backup"
+	"garden.local/architecture/internal/localgarden"
 	"garden.local/architecture/internal/materialblob"
 	"garden.local/architecture/internal/store"
 )
 
 var backupID = regexp.MustCompile(`^backup-[0-9a-f]{24}$`)
+
+func parseMaterialAvailability(data []byte, wanted int) (*backup.MaterialAvailability, error) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(data, &fields) != nil || len(fields) != 7 {
+		return nil, fmt.Errorf("Material availability report invalid")
+	}
+	for _, name := range []string{"local_references", "available", "missing", "invalid_metadata", "unsafe_or_corrupt", "size_mismatch", "root_unavailable"} {
+		if value, ok := fields[name]; !ok || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			return nil, fmt.Errorf("Material availability report incomplete")
+		}
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	var summary materialblob.HistorySummary
+	if decoder.Decode(&summary) != nil || wanted < 0 || summary.LocalReferences < 0 || summary.Available < 0 || summary.Missing != wanted || summary.RootUnavailable || summary.InvalidMetadata != 0 || summary.UnsafeOrCorrupt != 0 || summary.SizeMismatch != 0 || summary.Available+summary.Missing != summary.LocalReferences {
+		return nil, fmt.Errorf("Material availability report conflicts")
+	}
+	var trailing interface{}
+	if decoder.Decode(&trailing) != io.EOF {
+		return nil, fmt.Errorf("Material availability report invalid")
+	}
+	return &backup.MaterialAvailability{LocalReferences: summary.LocalReferences, Available: summary.Available, Missing: summary.Missing}, nil
+}
 
 func validateStagedArchive(state, source, id string, uid int) error {
 	if !backupID.MatchString(id) {
@@ -108,6 +134,10 @@ func seal(ctx context.Context, source, recipientPath, recipientDigest, signerPat
 }
 
 func sealForTenant(ctx context.Context, source, recipientPath, recipientDigest, signerPath, signerKeyPath, outputDir, id string, heads []backup.LedgerHead, now time.Time, tenant string) error {
+	return sealForTenantWithAvailability(ctx, source, recipientPath, recipientDigest, signerPath, signerKeyPath, outputDir, id, heads, now, tenant, nil)
+}
+
+func sealForTenantWithAvailability(ctx context.Context, source, recipientPath, recipientDigest, signerPath, signerKeyPath, outputDir, id string, heads []backup.LedgerHead, now time.Time, tenant string, availability *backup.MaterialAvailability) error {
 	if !backupID.MatchString(id) {
 		return fmt.Errorf("invalid backup identity")
 	}
@@ -153,7 +183,7 @@ func sealForTenant(ctx context.Context, source, recipientPath, recipientDigest, 
 	if err != nil {
 		return err
 	}
-	signed, err := backup.SignForTenant(read, recipient, signer, private, now, heads, tenant)
+	signed, err := backup.SignForTenantWithAvailability(read, recipient, signer, private, now, heads, tenant, availability)
 	read.Close()
 	if err != nil {
 		return err
@@ -178,7 +208,7 @@ func sealForTenant(ctx context.Context, source, recipientPath, recipientDigest, 
 }
 
 func run() error {
-	if !((len(os.Args) == 8 && os.Args[1] == "seal") || (len(os.Args) == 6 && os.Args[1] == "verify-upgrade") || (len(os.Args) == 2 && os.Args[1] == "audit-materials")) {
+	if !(((len(os.Args) == 8 || len(os.Args) == 9) && os.Args[1] == "seal") || ((len(os.Args) == 6 || len(os.Args) == 7) && os.Args[1] == "verify-upgrade") || (len(os.Args) == 2 && (os.Args[1] == "audit-materials" || os.Args[1] == "inspect-materials" || os.Args[1] == "audit-materials-allow-missing"))) {
 		return fmt.Errorf("expected seal or verify-upgrade with synthetic backup and Ledger positions")
 	}
 	u, err := user.Lookup("garden-service")
@@ -195,12 +225,25 @@ func run() error {
 	case "architecture-local":
 		state, tlsDir, database, tenant = filepath.Join(u.HomeDir, ".garden-operational-architecture"), filepath.Join(u.HomeDir, ".garden-architecture-service-tls"), "garden_architecture_local", "garden.architecture"
 	default:
-		return fmt.Errorf("unsupported local profile")
+		name, ok := strings.CutPrefix(os.Getenv("GARDEN_LOCAL_PROFILE"), "named:")
+		if !ok {
+			return fmt.Errorf("unsupported local profile")
+		}
+		p, e := localgarden.Named(name)
+		if e != nil {
+			return fmt.Errorf("unsupported local profile")
+		}
+		state, tlsDir, database, tenant = filepath.Join(u.HomeDir, p.ServiceDirectory), filepath.Join(u.HomeDir, p.TLSDirectory), p.Database, p.Tenant
 	}
-	if os.Args[1] == "audit-materials" {
+	if (len(os.Args) == 9 || len(os.Args) == 7) && !strings.HasPrefix(tenant, "garden.named.") {
+		return fmt.Errorf("Organisation backup requires a named profile")
+	}
+	if os.Args[1] == "audit-materials" || os.Args[1] == "inspect-materials" || os.Args[1] == "audit-materials-allow-missing" {
 		raw := os.Getenv("GARDEN_SYNTHETIC_PRODUCT_DSN")
 		if tenant == "garden.architecture" {
 			raw = os.Getenv("GARDEN_ARCHITECTURE_PRODUCT_DSN")
+		} else if strings.HasPrefix(tenant, "garden.named.") {
+			raw = os.Getenv("GARDEN_NAMED_PRODUCT_DSN")
 		}
 		parsed, e := url.Parse(raw)
 		if e != nil || parsed.Scheme != "postgres" || parsed.Hostname() != "127.0.0.1" || parsed.Port() == "" || parsed.Path != "/"+database || parsed.User == nil || parsed.User.Username() != "garden_foundation_writer" || parsed.Query().Get("sslmode") != "disable" || parsed.Query().Get("search_path") != "garden_product" {
@@ -213,6 +256,19 @@ func run() error {
 		defer ledger.Close()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
+		if os.Args[1] == "inspect-materials" || os.Args[1] == "audit-materials-allow-missing" {
+			summary, e := materialblob.InspectHistory(ctx, ledger.DB(), filepath.Join(state, "evidence"))
+			if e != nil {
+				return fmt.Errorf("Material inspection unavailable")
+			}
+			if os.Args[1] == "audit-materials-allow-missing" {
+				wanted, e := strconv.Atoi(os.Getenv("GARDEN_BACKUP_EXPECT_MISSING"))
+				if !strings.HasPrefix(tenant, "garden.named.") || e != nil || wanted < 0 || summary.Missing != wanted || summary.RootUnavailable || summary.InvalidMetadata != 0 || summary.UnsafeOrCorrupt != 0 || summary.SizeMismatch != 0 || summary.Available+summary.Missing != summary.LocalReferences {
+					return fmt.Errorf("Material availability differs or contains unsafe data")
+				}
+			}
+			return json.NewEncoder(os.Stdout).Encode(summary)
+		}
 		count, e := materialblob.AuditHistory(ctx, ledger.DB(), filepath.Join(state, "evidence"))
 		if e != nil {
 			return fmt.Errorf("local Material verification failed")
@@ -221,18 +277,30 @@ func run() error {
 		return nil
 	}
 	if os.Args[1] == "verify-upgrade" {
-		if tenant != "garden.synthetic" {
+		if tenant != "garden.synthetic" && !strings.HasPrefix(tenant, "garden.named.") {
 			return fmt.Errorf("operational upgrade verification not supported")
 		}
-		heads := make([]backup.LedgerHead, 0, 3)
-		for i, name := range []string{"people", "product", "decision"} {
+		names := []string{"people", "product", "decision"}
+		if len(os.Args) == 7 {
+			names = append(names, "organisation")
+		}
+		heads := make([]backup.LedgerHead, 0, len(names))
+		for i, name := range names {
 			position, e := strconv.ParseInt(os.Args[i+3], 10, 64)
 			if e != nil || position < 0 {
 				return fmt.Errorf("invalid Ledger position")
 			}
 			heads = append(heads, backup.LedgerHead{Ledger: name, Position: position})
 		}
-		if err := verifyUpgradeBackup(filepath.Join(state, "backups"), os.Args[2], filepath.Join(state, "recovery.crt"), filepath.Join(u.HomeDir, ".garden-service-tls", "service.crt"), heads); err != nil {
+		var accepted *int
+		if raw := os.Getenv("GARDEN_BACKUP_EXPECT_MISSING"); raw != "" {
+			n, e := strconv.Atoi(raw)
+			if e != nil || n < 0 {
+				return fmt.Errorf("invalid Material availability approval")
+			}
+			accepted = &n
+		}
+		if err := verifyUpgradeBackupForTenantWithAvailability(filepath.Join(state, "backups"), os.Args[2], filepath.Join(state, "recovery.crt"), filepath.Join(tlsDir, "service.crt"), heads, tenant, accepted); err != nil {
 			return err
 		}
 		fmt.Println("Signed synthetic backup matches current Ledger positions.")
@@ -242,15 +310,41 @@ func run() error {
 	if err := validateStagedArchive(state, os.Args[2], os.Args[4], uid); err != nil {
 		return err
 	}
-	heads := make([]backup.LedgerHead, 0, 3)
-	for i, name := range []string{"people", "product", "decision"} {
+	names := []string{"people", "product", "decision"}
+	if len(os.Args) == 9 {
+		names = append(names, "organisation")
+	}
+	heads := make([]backup.LedgerHead, 0, len(names))
+	for i, name := range names {
 		position, e := strconv.ParseInt(os.Args[i+5], 10, 64)
 		if e != nil || position < 0 {
 			return fmt.Errorf("invalid Ledger position")
 		}
 		heads = append(heads, backup.LedgerHead{Ledger: name, Position: position})
 	}
-	if err = sealForTenant(context.Background(), os.Args[2], filepath.Join(state, "recovery.crt"), os.Args[3], filepath.Join(tlsDir, "service.crt"), filepath.Join(tlsDir, "service.key"), filepath.Join(state, "backups"), os.Args[4], heads, time.Now(), tenant); err != nil {
+	var availability *backup.MaterialAvailability
+	report := filepath.Join(filepath.Dir(os.Args[2]), "material-availability.json")
+	if info, e := os.Lstat(report); e == nil {
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !strings.HasPrefix(tenant, "garden.named.") || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || !ok || int(stat.Uid) != uid || info.Size() > 8192 {
+			return fmt.Errorf("Material availability report unsafe")
+		}
+		data, e := os.ReadFile(report)
+		if e != nil {
+			return fmt.Errorf("Material availability report unavailable")
+		}
+		wanted, e := strconv.Atoi(os.Getenv("GARDEN_BACKUP_EXPECT_MISSING"))
+		if e != nil {
+			return fmt.Errorf("Material availability acknowledgement unavailable")
+		}
+		availability, e = parseMaterialAvailability(data, wanted)
+		if e != nil {
+			return e
+		}
+	} else if !os.IsNotExist(e) {
+		return fmt.Errorf("Material availability report unavailable")
+	}
+	if err = sealForTenantWithAvailability(context.Background(), os.Args[2], filepath.Join(state, "recovery.crt"), os.Args[3], filepath.Join(tlsDir, "service.crt"), filepath.Join(tlsDir, "service.key"), filepath.Join(state, "backups"), os.Args[4], heads, time.Now(), tenant, availability); err != nil {
 		return err
 	}
 	fmt.Println("Encrypted synthetic backup sealed:", os.Args[4])

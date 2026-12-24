@@ -34,6 +34,16 @@ func TestKeyCreationNeverOverwritesAndRejectsUnsafePermissions(t *testing.T) {
 	}
 }
 
+func TestNamedOwnerProfileDoesNotSelectExistingAuthority(t *testing.T) {
+	tenant, issuer, audience := ownerProfile(filepath.Join(t.TempDir(), ".garden-owner-named-candidate"))
+	if tenant != "garden.named.candidate" || issuer != "local-garden-candidate-issuer" || audience != "garden-local-candidate" {
+		t.Fatal("named owner profile identity mismatch")
+	}
+	if tenant, _, _ = ownerProfile(filepath.Join(t.TempDir(), ".garden-owner-named-INVALID")); tenant != "" {
+		t.Fatal("invalid named profile fell back to an existing authority")
+	}
+}
+
 func TestSignedCredentialIsScopedAndExpires(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "owner")
 	encodedPublic, err := createKey(dir)

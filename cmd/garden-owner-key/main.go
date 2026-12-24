@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"garden.local/architecture/internal/auth"
+	"garden.local/architecture/internal/localgarden"
 )
 
 func ownerHome() (string, error) {
@@ -170,13 +171,22 @@ func signArchitectureImportRequest(dir string, input io.Reader, now time.Time) (
 }
 
 func run() error {
-	if len(os.Args) < 2 || (os.Args[1] != "init" && os.Args[1] != "public" && os.Args[1] != "public-raw" && os.Args[1] != "sign" && os.Args[1] != "architecture-plan-sign" && os.Args[1] != "architecture-import-sign" && os.Args[1] != "admin-sign" && os.Args[1] != "manage" && os.Args[1] != "bootstrap" && os.Args[1] != "setup" && os.Args[1] != "seed" && os.Args[1] != "participant" && os.Args[1] != "share" && os.Args[1] != "revoke-participant" && os.Args[1] != "renew-expired" && os.Args[1] != "recovery-init" && os.Args[1] != "recovery-public" && os.Args[1] != "recovery-open" && os.Args[1] != "recovery-participant" && os.Args[1] != "recovery-share" && os.Args[1] != "recovery-retry-share" && os.Args[1] != "recovery-renew-share" && os.Args[1] != "recovery-enroll-key" && os.Args[1] != "recovery-revoke-key" && os.Args[1] != "key-backup-create" && os.Args[1] != "key-backup-verify" && os.Args[1] != "key-backup-restore-test" && os.Args[1] != "key-backup-test-authority" && os.Args[1] != "key-backup-rehearse" && os.Args[1] != "validator-transition" && os.Args[1] != "source-enroll-key" && os.Args[1] != "architecture-enroll-key" && os.Args[1] != "architecture-revoke-key" && os.Args[1] != "architecture-audit-credential" && os.Args[1] != "architecture-audit-identities" && os.Args[1] != "architecture-audit-revoke") {
+	if len(os.Args) > 1 && os.Args[1] == "organisation-executor" {
+		return runOrganisationExecutor(os.Args)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "organisation-planner" {
+		return runOrganisationPlanner(os.Args)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "organisation-observer" {
+		return runOrganisationObserver(os.Args)
+	}
+	if len(os.Args) < 2 || (os.Args[1] != "init" && os.Args[1] != "public" && os.Args[1] != "public-raw" && os.Args[1] != "sign" && os.Args[1] != "architecture-plan-sign" && os.Args[1] != "architecture-import-sign" && os.Args[1] != "admin-sign" && os.Args[1] != "manage" && os.Args[1] != "bootstrap" && os.Args[1] != "setup" && os.Args[1] != "seed" && os.Args[1] != "participant" && os.Args[1] != "share" && os.Args[1] != "revoke-participant" && os.Args[1] != "renew-expired" && os.Args[1] != "recovery-init" && os.Args[1] != "recovery-public" && os.Args[1] != "recovery-open" && os.Args[1] != "recovery-participant" && os.Args[1] != "recovery-share" && os.Args[1] != "recovery-retry-share" && os.Args[1] != "recovery-renew-share" && os.Args[1] != "recovery-enroll-key" && os.Args[1] != "recovery-revoke-key" && os.Args[1] != "key-backup-create" && os.Args[1] != "key-backup-verify" && os.Args[1] != "key-backup-restore-test" && os.Args[1] != "key-backup-test-authority" && os.Args[1] != "key-backup-rehearse" && os.Args[1] != "validator-transition" && os.Args[1] != "source-enroll-key" && os.Args[1] != "architecture-enroll-key" && os.Args[1] != "architecture-renew-key" && os.Args[1] != "architecture-revoke-key" && os.Args[1] != "architecture-audit-credential" && os.Args[1] != "architecture-audit-identities" && os.Args[1] != "architecture-audit-revoke" && os.Args[1] != "organisation-onboarding-sign" && os.Args[1] != "organisation-credential-sign" && os.Args[1] != "organisation-onboarding") {
 		return fmt.Errorf("unknown owner command")
 	}
 	if os.Args[1] == "share" && len(os.Args) != 6 {
 		return fmt.Errorf("share requires service URL, certificate file, certificate SHA-256 and participant account")
 	}
-	if (os.Args[1] == "bootstrap" || os.Args[1] == "setup" || os.Args[1] == "seed" || os.Args[1] == "participant" || os.Args[1] == "revoke-participant" || os.Args[1] == "renew-expired" || os.Args[1] == "validator-transition" || os.Args[1] == "architecture-revoke-key") && len(os.Args) != 5 {
+	if (os.Args[1] == "bootstrap" || os.Args[1] == "setup" || os.Args[1] == "seed" || os.Args[1] == "participant" || os.Args[1] == "revoke-participant" || os.Args[1] == "renew-expired" || os.Args[1] == "validator-transition" || os.Args[1] == "architecture-revoke-key" || os.Args[1] == "organisation-onboarding") && len(os.Args) != 5 {
 		return fmt.Errorf("command requires service URL, certificate file and certificate SHA-256")
 	}
 	if (os.Args[1] == "recovery-participant" || os.Args[1] == "recovery-revoke-key") && len(os.Args) != 6 || os.Args[1] == "recovery-share" && len(os.Args) != 7 {
@@ -187,6 +197,9 @@ func run() error {
 	}
 	if (os.Args[1] == "architecture-audit-credential" || os.Args[1] == "architecture-audit-identities" || os.Args[1] == "architecture-audit-revoke") && len(os.Args) != 6 {
 		return fmt.Errorf("architecture audit requires service, certificate, fingerprint and attempt ID")
+	}
+	if os.Args[1] == "architecture-renew-key" && (len(os.Args) != 10 || !regexp.MustCompile(`^[0-9a-f]{24}$`).MatchString(os.Args[9])) {
+		return fmt.Errorf("architecture renewal requires service, certificate, fingerprint, public-key file, public-key SHA-256, Job scope, participant account and 24-hex attempt ID")
 	}
 	if os.Args[1] == "architecture-enroll-key" && len(os.Args) != 9 {
 		return fmt.Errorf("architecture enrollment requires service, certificate, fingerprint, public-key file, public-key SHA-256, Job scope and participant account")
@@ -209,7 +222,7 @@ func run() error {
 	if os.Args[1] == "recovery-open" && len(os.Args) != 6 {
 		return fmt.Errorf("recovery-open requires encrypted archive, manifest, service certificate and service certificate SHA-256")
 	}
-	if os.Args[1] != "bootstrap" && os.Args[1] != "setup" && os.Args[1] != "seed" && os.Args[1] != "participant" && os.Args[1] != "share" && os.Args[1] != "revoke-participant" && os.Args[1] != "renew-expired" && os.Args[1] != "recovery-open" && os.Args[1] != "recovery-participant" && os.Args[1] != "recovery-share" && os.Args[1] != "recovery-retry-share" && os.Args[1] != "recovery-renew-share" && os.Args[1] != "recovery-enroll-key" && os.Args[1] != "recovery-revoke-key" && os.Args[1] != "key-backup-create" && os.Args[1] != "key-backup-verify" && os.Args[1] != "key-backup-restore-test" && os.Args[1] != "key-backup-test-authority" && os.Args[1] != "key-backup-rehearse" && os.Args[1] != "validator-transition" && os.Args[1] != "source-enroll-key" && os.Args[1] != "architecture-enroll-key" && os.Args[1] != "architecture-revoke-key" && os.Args[1] != "architecture-audit-credential" && os.Args[1] != "architecture-audit-identities" && os.Args[1] != "architecture-audit-revoke" && len(os.Args) != 2 {
+	if os.Args[1] != "bootstrap" && os.Args[1] != "setup" && os.Args[1] != "seed" && os.Args[1] != "participant" && os.Args[1] != "share" && os.Args[1] != "revoke-participant" && os.Args[1] != "renew-expired" && os.Args[1] != "recovery-open" && os.Args[1] != "recovery-participant" && os.Args[1] != "recovery-share" && os.Args[1] != "recovery-retry-share" && os.Args[1] != "recovery-renew-share" && os.Args[1] != "recovery-enroll-key" && os.Args[1] != "recovery-revoke-key" && os.Args[1] != "key-backup-create" && os.Args[1] != "key-backup-verify" && os.Args[1] != "key-backup-restore-test" && os.Args[1] != "key-backup-test-authority" && os.Args[1] != "key-backup-rehearse" && os.Args[1] != "validator-transition" && os.Args[1] != "source-enroll-key" && os.Args[1] != "architecture-enroll-key" && os.Args[1] != "architecture-renew-key" && os.Args[1] != "architecture-revoke-key" && os.Args[1] != "architecture-audit-credential" && os.Args[1] != "architecture-audit-identities" && os.Args[1] != "architecture-audit-revoke" && os.Args[1] != "organisation-onboarding" && len(os.Args) != 2 {
 		return fmt.Errorf("unexpected arguments")
 	}
 	home, err := ownerHome()
@@ -224,12 +237,26 @@ func run() error {
 		dir = filepath.Join(home, ".garden-owner-architecture")
 		tenant, issuer, audience = "garden.architecture", "local-architecture-issuer", "garden-local-architecture"
 		switch os.Args[1] {
-		case "init", "public", "public-raw", "manage", "architecture-plan-sign", "architecture-import-sign", "bootstrap", "setup", "recovery-init", "recovery-public", "recovery-open", "architecture-enroll-key", "architecture-revoke-key", "architecture-audit-credential", "architecture-audit-identities", "architecture-audit-revoke", "key-backup-create", "key-backup-verify", "key-backup-restore-test", "key-backup-test-authority":
+		case "init", "public", "public-raw", "manage", "architecture-plan-sign", "architecture-import-sign", "bootstrap", "setup", "recovery-init", "recovery-public", "recovery-open", "architecture-enroll-key", "architecture-renew-key", "architecture-revoke-key", "architecture-audit-credential", "architecture-audit-identities", "architecture-audit-revoke", "key-backup-create", "key-backup-verify", "key-backup-restore-test", "key-backup-test-authority":
 		default:
 			return fmt.Errorf("command is not available for architecture-local")
 		}
 	default:
-		return fmt.Errorf("unsupported local profile")
+		profile := os.Getenv("GARDEN_LOCAL_PROFILE")
+		if !strings.HasPrefix(profile, "named:") {
+			return fmt.Errorf("unsupported local profile")
+		}
+		named, e := localgarden.Named(strings.TrimPrefix(profile, "named:"))
+		if e != nil {
+			return e
+		}
+		dir = filepath.Join(home, named.OwnerDirectory)
+		tenant, issuer, audience = named.Tenant, named.Issuer, named.Audience
+		switch os.Args[1] {
+		case "init", "public", "public-raw", "bootstrap", "setup", "manage", "recovery-init", "recovery-public", "recovery-open", "architecture-enroll-key", "architecture-renew-key", "architecture-revoke-key", "organisation-onboarding-sign", "organisation-credential-sign", "organisation-onboarding":
+		default:
+			return fmt.Errorf("command not yet supported for named Gardens")
+		}
 	}
 	var public string
 	if os.Args[1] == "key-backup-rehearse" {
@@ -306,7 +333,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		fmt.Println("Verified synthetic archive in protected owner account:", path)
+		fmt.Println("Verified Garden archive in protected owner account:", path)
 		return nil
 	} else if os.Args[1] == "recovery-init" {
 		if _, err := readKey(dir); err != nil {
@@ -316,7 +343,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		fmt.Println("Synthetic recovery certificate SHA-256:", fingerprint)
+		fmt.Println("Recovery certificate SHA-256:", fingerprint)
 		return nil
 	} else if os.Args[1] == "recovery-public" {
 		path := filepath.Join(dir, "recovery", "recovery.crt")
@@ -330,7 +357,22 @@ func run() error {
 		}
 		_, err = os.Stdout.Write(data)
 		return err
-	} else if os.Args[1] == "bootstrap" || os.Args[1] == "setup" || os.Args[1] == "seed" || os.Args[1] == "participant" || os.Args[1] == "share" || os.Args[1] == "revoke-participant" || os.Args[1] == "renew-expired" || os.Args[1] == "recovery-participant" || os.Args[1] == "recovery-share" || os.Args[1] == "recovery-retry-share" || os.Args[1] == "recovery-renew-share" || os.Args[1] == "recovery-enroll-key" || os.Args[1] == "recovery-revoke-key" || os.Args[1] == "validator-transition" || os.Args[1] == "source-enroll-key" || os.Args[1] == "architecture-enroll-key" || os.Args[1] == "architecture-revoke-key" || os.Args[1] == "architecture-audit-credential" || os.Args[1] == "architecture-audit-identities" || os.Args[1] == "architecture-audit-revoke" {
+	} else if os.Args[1] == "organisation-onboarding" {
+		key, err := readKey(dir)
+		if err != nil {
+			return err
+		}
+		state, op, err := ownerOrganisationOnboarding(context.Background(), dir, os.Args[2], os.Args[3], os.Args[4], os.Stdin, key, time.Now())
+		if err != nil {
+			return err
+		}
+		if state == "unknown" {
+			fmt.Println("Outcome unknown; preserve the journal and do not resubmit.")
+			return nil
+		}
+		fmt.Println("Organisation manager recorded; operation:", op.ID)
+		return nil
+	} else if os.Args[1] == "bootstrap" || os.Args[1] == "setup" || os.Args[1] == "seed" || os.Args[1] == "participant" || os.Args[1] == "share" || os.Args[1] == "revoke-participant" || os.Args[1] == "renew-expired" || os.Args[1] == "recovery-participant" || os.Args[1] == "recovery-share" || os.Args[1] == "recovery-retry-share" || os.Args[1] == "recovery-renew-share" || os.Args[1] == "recovery-enroll-key" || os.Args[1] == "recovery-revoke-key" || os.Args[1] == "validator-transition" || os.Args[1] == "source-enroll-key" || os.Args[1] == "architecture-enroll-key" || os.Args[1] == "architecture-renew-key" || os.Args[1] == "architecture-revoke-key" || os.Args[1] == "architecture-audit-credential" || os.Args[1] == "architecture-audit-identities" || os.Args[1] == "architecture-audit-revoke" {
 		certificate, err := os.ReadFile(os.Args[3])
 		if err != nil || len(certificate) > 65536 {
 			return fmt.Errorf("service certificate unavailable")
@@ -392,7 +434,7 @@ func run() error {
 			return nil
 		}
 		if os.Args[1] == "architecture-revoke-key" {
-			if tenant != "garden.architecture" {
+			if tenant != "garden.architecture" && !strings.HasPrefix(tenant, "garden.named.") {
 				return fmt.Errorf("architecture profile required")
 			}
 			if err := revokeNamedParticipant(context.Background(), dir, os.Args[2], os.Args[3], os.Args[4], "architecture-participant.json", "architecture-participant-revocation.json", key, time.Now()); err != nil {
@@ -401,8 +443,8 @@ func run() error {
 			fmt.Println("Architecture participant key binding and authority revoked; history retained.")
 			return nil
 		}
-		if os.Args[1] == "architecture-enroll-key" {
-			if tenant != "garden.architecture" {
+		if os.Args[1] == "architecture-enroll-key" || os.Args[1] == "architecture-renew-key" {
+			if tenant != "garden.architecture" && !strings.HasPrefix(tenant, "garden.named.") {
 				return fmt.Errorf("architecture profile required")
 			}
 			info, err := os.Lstat(os.Args[5])
@@ -422,7 +464,12 @@ func run() error {
 				return err
 			}
 			scopes := []string{"ledger.plan", "ledger.apply", "ledger.read:product", "ledger.audit-identities:product", "ledger.stage-material:product"}
-			grant, name, err := setupScopedKeyParticipant(context.Background(), dir, os.Args[2], os.Args[3], os.Args[4], publicKey, 7, key, time.Now(), "architecture-participant.json", "architecture-binding.json", scopes, "software:development-participant", "product:garden-architecture", jobs, []string{"F0", "F1"})
+			stateName, bindingName := "architecture-participant.json", "architecture-binding.json"
+			if os.Args[1] == "architecture-renew-key" {
+				stateName = "architecture-renewal-" + os.Args[9] + ".json"
+				bindingName = "architecture-binding-" + os.Args[9] + ".json"
+			}
+			grant, name, err := setupScopedKeyParticipant(context.Background(), dir, os.Args[2], os.Args[3], os.Args[4], publicKey, 7, key, time.Now(), stateName, bindingName, scopes, "software:development-participant", "product:garden-architecture", jobs, []string{"F0", "F1"})
 			if err != nil {
 				return err
 			}
@@ -548,7 +595,7 @@ func run() error {
 			if err := setupOwner(context.Background(), dir, os.Args[2], os.Args[3], os.Args[4], key, time.Now()); err != nil {
 				return err
 			}
-			fmt.Println("Synthetic owner authority and credential prepared; token remains in owner account.")
+			fmt.Println("Owner authority and credential prepared; token remains in owner account.")
 			return nil
 		}
 		if os.Args[1] == "seed" {
@@ -613,6 +660,13 @@ func run() error {
 		}
 		fmt.Println(string(result))
 		return nil
+	} else if os.Args[1] == "organisation-onboarding-sign" {
+		signature, err := signOrganisationOnboarding(dir, os.Stdin, time.Now())
+		if err != nil {
+			return err
+		}
+		fmt.Println(signature)
+		return nil
 	} else if os.Args[1] == "manage" {
 		key, err := readKey(dir)
 		if err != nil {
@@ -624,10 +678,12 @@ func run() error {
 		}
 		fmt.Println(string(result))
 		return nil
-	} else if os.Args[1] == "sign" || os.Args[1] == "admin-sign" || os.Args[1] == "architecture-plan-sign" || os.Args[1] == "architecture-import-sign" {
+	} else if os.Args[1] == "sign" || os.Args[1] == "admin-sign" || os.Args[1] == "architecture-plan-sign" || os.Args[1] == "architecture-import-sign" || os.Args[1] == "organisation-credential-sign" {
 		var token string
 		var err error
-		if os.Args[1] == "architecture-plan-sign" {
+		if os.Args[1] == "organisation-credential-sign" {
+			token, err = signOrganisationCredential(dir, os.Stdin, time.Now())
+		} else if os.Args[1] == "architecture-plan-sign" {
 			token, err = signArchitecturePlanRequest(dir, os.Stdin, time.Now())
 		} else if os.Args[1] == "architecture-import-sign" {
 			token, err = signArchitectureImportRequest(dir, os.Stdin, time.Now())

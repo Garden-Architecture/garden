@@ -12,11 +12,14 @@ import (
 	"net/url"
 	"os"
 	"os/user"
+	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"garden.local/architecture/internal/auth"
 	"garden.local/architecture/internal/foundation"
+	"garden.local/architecture/internal/localgarden"
 	"garden.local/architecture/internal/store"
 )
 
@@ -50,6 +53,13 @@ func foundationProfile(profile string) (database, tenant string, err error) {
 	case "architecture-local":
 		return "garden_architecture_local", "garden.architecture", nil
 	default:
+		if strings.HasPrefix(profile, "named:") {
+			p, err := localgarden.Named(strings.TrimPrefix(profile, "named:"))
+			if err != nil {
+				return "", "", err
+			}
+			return p.Database, p.Tenant, nil
+		}
 		return "", "", fmt.Errorf("unsupported foundation profile")
 	}
 }
@@ -68,7 +78,8 @@ func run() error {
 		return err
 	}
 	peopleDSN, productDSN := os.Getenv("GARDEN_FOUNDATION_PEOPLE_DSN"), os.Getenv("GARDEN_FOUNDATION_PRODUCT_DSN")
-	if !safeProfileDSN(peopleDSN, "garden_people", database) || !safeProfileDSN(productDSN, "garden_product", database) {
+	organisationDSN := os.Getenv("GARDEN_FOUNDATION_ORGANISATION_DSN")
+	if !safeProfileDSN(peopleDSN, "garden_people", database) || (organisationDSN == "" && !safeProfileDSN(productDSN, "garden_product", database)) || (organisationDSN != "" && (productDSN != "" || !safeProfileDSN(organisationDSN, "garden_organisation", database))) {
 		return fmt.Errorf("foundation database does not match the selected local profile")
 	}
 	public, err := base64.StdEncoding.DecodeString(os.Getenv("GARDEN_AUTH_ED25519_PUBLIC_BASE64"))
@@ -79,6 +90,12 @@ func run() error {
 	if issuer == "" || audience == "" {
 		return fmt.Errorf("issuer and audience required")
 	}
+	if profile := os.Getenv("GARDEN_FOUNDATION_PROFILE"); strings.HasPrefix(profile, "named:") {
+		p, _ := localgarden.Named(strings.TrimPrefix(profile, "named:"))
+		if issuer != p.Issuer || audience != p.Audience {
+			return fmt.Errorf("named Garden issuer or audience mismatch")
+		}
+	}
 	cert, err := tls.LoadX509KeyPair(os.Getenv("GARDEN_TLS_CERT_FILE"), os.Getenv("GARDEN_TLS_KEY_FILE"))
 	if err != nil {
 		return fmt.Errorf("service TLS identity unavailable")
@@ -88,7 +105,11 @@ func run() error {
 		return fmt.Errorf("People Ledger unavailable")
 	}
 	defer people.Close()
-	product, err := store.NewPostgresStore(productDSN)
+	targetDSN := productDSN
+	if organisationDSN != "" {
+		targetDSN = organisationDSN
+	}
+	product, err := store.NewPostgresStore(targetDSN)
 	if err != nil {
 		return fmt.Errorf("Product Ledger unavailable")
 	}
@@ -98,7 +119,15 @@ func run() error {
 		return err
 	}
 	listener = tls.NewListener(listener, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13})
-	handler := &foundation.Handler{Verifier: auth.Verifier{PublicKey: public, Issuer: issuer, Audience: audience, Now: time.Now}, People: people, Product: product, Tenant: tenant, Owner: "person:owner", ManagerID: "grant:owner-manager", Now: time.Now}
+	verifier := auth.Verifier{PublicKey: public, Issuer: issuer, Audience: audience, Now: time.Now}
+	var handler http.Handler = &foundation.Handler{Verifier: verifier, People: people, Product: product, Tenant: tenant, Owner: "person:owner", ManagerID: "grant:owner-manager", Now: time.Now}
+	if organisationDSN != "" {
+		manager := os.Getenv("GARDEN_ORGANISATION_MANAGER_GRANT")
+		if !regexp.MustCompile(`^grant:[A-Za-z0-9:_-]{1,190}$`).MatchString(manager) {
+			return fmt.Errorf("Organisation manager identity unavailable")
+		}
+		handler = &foundation.OrganisationHandler{Verifier: verifier, People: people, Target: product, Tenant: tenant, Owner: "person:owner", ManagerID: manager, Now: time.Now}
+	}
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	if tenant == "garden.synthetic" {
 		fmt.Println("Synthetic foundation listening:", listener.Addr().String())

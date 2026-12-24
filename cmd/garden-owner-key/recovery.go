@@ -15,6 +15,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"garden.local/architecture/internal/backup"
@@ -35,7 +36,11 @@ func createRecoveryKey(ownerDir string, now time.Time) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	cert := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: "garden-synthetic-recovery"}, NotBefore: now.Add(-time.Minute), NotAfter: now.AddDate(10, 0, 0), KeyUsage: x509.KeyUsageKeyEncipherment, BasicConstraintsValid: true}
+	commonName := "garden-synthetic-recovery"
+	if tenant, _, _ := ownerProfile(ownerDir); strings.HasPrefix(tenant, "garden.named.") {
+		commonName = "garden-named-" + strings.TrimPrefix(tenant, "garden.named.") + "-recovery"
+	}
+	cert := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: commonName}, NotBefore: now.Add(-time.Minute), NotAfter: now.AddDate(10, 0, 0), KeyUsage: x509.KeyUsageKeyEncipherment, BasicConstraintsValid: true}
 	der, err := x509.CreateCertificate(rand.Reader, cert, cert, &key.PublicKey, key)
 	if err != nil {
 		return "", err

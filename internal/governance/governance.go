@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"strings"
 	"time"
 
 	"garden.local/architecture/internal/auth"
+	"garden.local/architecture/internal/decisionledger"
 	"garden.local/architecture/internal/domain"
 	"garden.local/architecture/internal/kernel"
 	"garden.local/architecture/internal/planner"
@@ -39,13 +41,13 @@ func validDescriptionEdits(edits []DescriptionEdit) bool {
 }
 
 type Grant struct {
-	ID, Subject, Permission, TargetLedger string
-	EffectiveFrom, EffectiveUntil         time.Time
-	TargetResource, PolicyVersion         string
-	AllowedResources                      []string
-	AllowedIncrements                     []string
-	DescriptionEdits                      []DescriptionEdit
-	RecordedPosition                      int64
+	ID, Subject, Permission, TargetLedger  string
+	EffectiveFrom, EffectiveUntil          time.Time
+	TargetResource, PolicyVersion, Purpose string
+	AllowedResources                       []string
+	AllowedIncrements                      []string
+	DescriptionEdits                       []DescriptionEdit
+	RecordedPosition                       int64
 }
 
 func scoped(ctx context.Context, tenant, scope string, now time.Time) (auth.Principal, error) {
@@ -81,6 +83,20 @@ func service(st *store.PostgresStore, authorize kernel.AuthorizeApply) kernel.Se
 }
 func appendIntent(ctx context.Context, st *store.PostgresStore, actor string, intent domain.Intent, authorize kernel.AuthorizeApply) (*domain.Operation, error) {
 	svc := service(st, authorize)
+	p, e := svc.Plan(ctx, kernel.PlanRequest{ActorID: actor, Intents: []domain.Intent{intent}})
+	if e != nil {
+		return nil, e
+	}
+	return svc.Apply(ctx, kernel.ApplyRequest{ActorID: actor, PlanID: p.ID, PlanHash: p.Hash})
+}
+
+// appendDecisionIntent registers the Decision validator for a bound Decision
+// Ledger. Legacy unbound Ledgers keep their prior behaviour because the Kernel
+// invokes a validator only when durable identity requires one.
+func appendDecisionIntent(ctx context.Context, st *store.PostgresStore, tenant, actor string, intent domain.Intent, authorize kernel.AuthorizeApply) (*domain.Operation, error) {
+	svc := kernel.NewServiceWithValidators(st, planner.NewPlanner(st, planner.NewExpander(), planner.NewHasher()), policy.NewEngine(), authorize, map[string]kernel.ValidateEffect{
+		decisionledger.ValidatorID: decisionledger.Validator(tenant),
+	})
 	p, e := svc.Plan(ctx, kernel.PlanRequest{ActorID: actor, Intents: []domain.Intent{intent}})
 	if e != nil {
 		return nil, e
@@ -166,6 +182,16 @@ func CheckGrant(ctx context.Context, people *store.PostgresStore, id, actor, per
 // instant when authority is evaluated. An unknown grant is an error, not denial
 // evidence; revocation is effective at its explicitly recorded time.
 func CheckGrantAt(ctx context.Context, people *store.PostgresStore, id, actor, permission, target string, knownPosition int64, effectiveAt time.Time) (bool, error) {
+	// Scoped Product observation must also check the Product and purpose.
+	// Refuse the generic Ledger-wide checker to prevent callers from silently
+	// discarding those constraints.
+	if permission == "observe-product" || permission == "observe-entity" || permission == "observe-decision" || permission == "observe-material-metadata" || permission == "observe-material-content" || permission == "observe-product-contribution" || permission == "renew-scoped-credential" {
+		return false, fmt.Errorf("scoped observation parameters required")
+	}
+	return checkGrantAt(ctx, people, id, actor, permission, target, knownPosition, effectiveAt)
+}
+
+func checkGrantAt(ctx context.Context, people *store.PostgresStore, id, actor, permission, target string, knownPosition int64, effectiveAt time.Time) (bool, error) {
 	if people == nil || knownPosition < 0 || effectiveAt.IsZero() {
 		return false, fmt.Errorf("invalid temporal authority query")
 	}
@@ -283,7 +309,7 @@ func ApproveWithPolicy(ctx context.Context, people, decisions *store.PostgresSto
 		}
 		return nil
 	}
-	return appendIntent(ctx, decisions, actor.Participant, intent, guard)
+	return appendDecisionIntent(ctx, decisions, tenant, actor.Participant, intent, guard)
 }
 
 // RevokeGrant appends a lifecycle amendment under the same bounded founding
@@ -356,7 +382,42 @@ func ManageGrant(ctx context.Context, people *store.PostgresStore, tenant, manag
 			if g.Permission == "routine" && (g.TargetResource == "" || g.PolicyVersion == "" || len(g.AllowedResources) == 0 || len(g.AllowedIncrements) == 0 || !validDescriptionEdits(g.DescriptionEdits)) {
 				return fmt.Errorf("routine scope required")
 			}
-			if g.Subject == "" || (g.Permission != "manage" && g.Permission != "approve" && g.Permission != "execute" && g.Permission != "observe" && g.Permission != "routine") || !g.EffectiveFrom.Before(g.EffectiveUntil) || !g.EffectiveUntil.After(now) || g.EffectiveUntil.After(now.Add(30*24*time.Hour)) {
+			if g.Permission == "observe-product" {
+				if g.TargetLedger != "product" || strings.TrimSpace(g.TargetResource) != g.TargetResource || g.TargetResource == "" || g.TargetResource == "*" || len(g.TargetResource) > 512 || strings.TrimSpace(g.Purpose) != g.Purpose || g.Purpose == "" || g.Purpose == "*" || len(g.Purpose) > 256 || len(g.DescriptionEdits) != 0 {
+					return fmt.Errorf("Product observation scope required")
+				}
+				switch g.PolicyVersion {
+				case ProductObservationPolicyVersion:
+					if len(g.AllowedResources) != 0 || len(g.AllowedIncrements) != 0 {
+						return fmt.Errorf("Product observation scope required")
+					}
+				case ProductSubtreeObservationPolicyVersion:
+					if len(g.AllowedResources) != 1 || strings.TrimSpace(g.AllowedResources[0]) != g.AllowedResources[0] || g.AllowedResources[0] == "" || g.AllowedResources[0] == "*" || len(g.AllowedResources[0]) > 512 || len(g.AllowedIncrements) > 1 || (len(g.AllowedIncrements) == 1 && g.AllowedIncrements[0] != "contains") {
+						return fmt.Errorf("Product subtree observation scope required")
+					}
+				default:
+					return fmt.Errorf("unsupported Product observation policy")
+				}
+			}
+			if g.Permission == "observe-entity" && (g.TargetLedger != "organisation" || strings.TrimSpace(g.TargetResource) != g.TargetResource || g.TargetResource == "" || g.TargetResource == "*" || len(g.TargetResource) > 512 || strings.TrimSpace(g.Purpose) != g.Purpose || g.Purpose == "" || g.Purpose == "*" || len(g.Purpose) > 256 || g.PolicyVersion != OrganisationEntityObservationPolicyVersion || len(g.AllowedResources) != 0 || len(g.AllowedIncrements) != 0 || len(g.DescriptionEdits) != 0) {
+				return fmt.Errorf("Organisation entity observation scope required")
+			}
+			if g.Permission == "observe-decision" && !validDecisionObservationGrant(g) {
+				return fmt.Errorf("Decision observation scope required")
+			}
+			if g.Permission == "observe-material-metadata" && !validScopedResourceObservationGrant(g, MaterialMetadataObservationPolicyVersion) {
+				return fmt.Errorf("Material metadata observation scope required")
+			}
+			if g.Permission == "observe-material-content" && !validScopedResourceObservationGrant(g, MaterialContentObservationPolicyVersion) {
+				return fmt.Errorf("Material content observation scope required")
+			}
+			if g.Permission == "observe-product-contribution" && !validScopedResourceObservationGrant(g, ProductContributionObservationPolicyVersion) {
+				return fmt.Errorf("Product contribution observation scope required")
+			}
+			if g.Permission == "renew-scoped-credential" && !validScopedRenewalGrant(g) {
+				return fmt.Errorf("scoped credential renewal policy required")
+			}
+			if g.Subject == "" || (g.Permission != "manage" && g.Permission != "approve" && g.Permission != "execute" && g.Permission != "observe" && g.Permission != "observe-product" && g.Permission != "observe-entity" && g.Permission != "observe-decision" && g.Permission != "observe-material-metadata" && g.Permission != "observe-material-content" && g.Permission != "observe-product-contribution" && g.Permission != "renew-scoped-credential" && g.Permission != "routine") || !g.EffectiveFrom.Before(g.EffectiveUntil) || !g.EffectiveUntil.After(now) || g.EffectiveUntil.After(now.Add(30*24*time.Hour)) {
 				return fmt.Errorf("invalid bounded grant")
 			}
 			meta := map[string]interface{}{"kind": "authority-grant", "subject": g.Subject, "permission": g.Permission, "target_ledger": g.TargetLedger, "effective_from": g.EffectiveFrom.UTC().Format(time.RFC3339Nano), "effective_until": g.EffectiveUntil.UTC().Format(time.RFC3339Nano), "status": "active", "grantor": actor.Participant, "granting_authority": managerGrant}
@@ -366,6 +427,38 @@ func ManageGrant(ctx context.Context, people *store.PostgresStore, tenant, manag
 				meta["allowed_increments"] = g.AllowedIncrements
 				meta["description_edits"] = g.DescriptionEdits
 				meta["policy_version"] = g.PolicyVersion
+			}
+			if g.Permission == "observe-product" {
+				meta["target_resource"] = g.TargetResource
+				meta["purpose"] = g.Purpose
+				meta["policy_version"] = g.PolicyVersion
+				if g.PolicyVersion == ProductSubtreeObservationPolicyVersion {
+					meta["allowed_resources"] = g.AllowedResources
+					meta["allowed_increments"] = append([]string{}, g.AllowedIncrements...)
+				}
+			}
+			if g.Permission == "observe-entity" {
+				meta["target_resource"] = g.TargetResource
+				meta["purpose"] = g.Purpose
+				meta["policy_version"] = g.PolicyVersion
+			}
+			if g.Permission == "observe-decision" {
+				meta["target_resource"] = g.TargetResource
+				meta["purpose"] = g.Purpose
+				meta["policy_version"] = g.PolicyVersion
+			}
+			if g.Permission == "observe-material-metadata" || g.Permission == "observe-material-content" || g.Permission == "observe-product-contribution" {
+				meta["target_resource"] = g.TargetResource
+				meta["purpose"] = g.Purpose
+				meta["policy_version"] = g.PolicyVersion
+				meta["allowed_resources"] = g.AllowedResources
+			}
+			if g.Permission == "renew-scoped-credential" {
+				meta["target_resource"] = g.TargetResource
+				meta["purpose"] = g.Purpose
+				meta["policy_version"] = g.PolicyVersion
+				meta["allowed_resources"] = g.AllowedResources
+				meta["allowed_increments"] = g.AllowedIncrements
 			}
 			intent = domain.Intent{Kind: domain.IntentCreateNode, Payload: map[string]interface{}{"node_id": g.ID, "title": "Scoped authority grant", "meta": meta}}
 		} else {
@@ -494,7 +587,7 @@ func Observe(ctx context.Context, people, decisions, targetStore *store.Postgres
 		}
 		return nil
 	}
-	return appendIntent(ctx, decisions, actor.Participant, intent, guard)
+	return appendDecisionIntent(ctx, decisions, tenant, actor.Participant, intent, guard)
 }
 
 // ResolveRoutineGrant verifies current grant authority and returns its recorded scope.

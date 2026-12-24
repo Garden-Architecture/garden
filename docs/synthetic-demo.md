@@ -2,7 +2,7 @@
 
 The demonstration uses synthetic data and disposable PostgreSQL containers. It is not an operational deployment, a recovery plan for actual data, or full architectural acceptance. Use a development Docker daemon and a clean checkout, and preserve any existing Docker projects and Gardens.
 
-Prerequisites are Go 1.25, Node.js 26, Python 3, Docker/Compose, `age` and `age-keygen`; see README. Install locked TypeScript dependencies, then run:
+Prerequisites are Go 1.27.5, Node.js 25 or 26, Python 3, Docker/Compose, `age` and `age-keygen`; see README. Install locked TypeScript dependencies, then run:
 
 ```sh
 npm ci --prefix components/registry

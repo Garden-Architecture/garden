@@ -39,3 +39,34 @@ it('exports and recompiles a qualified Product contribution without losing its i
 it('refuses to silently export conflicting status claims', async () => {
   await expect(exportProductTree(fixture({ status: 'complete' }), context, 'p')).rejects.toThrow('Conflicting portable status');
 });
+
+it('distinguishes restricted and unavailable sources without inventing a cause', async () => {
+  for (const code of ['restricted', 'unavailable'] as const) {
+    const registry = { route: async () => ({ok:false, error:{code, message:'redacted', ledgerId:'product', retryable:code === 'unavailable'}}) } as unknown as DomainLedgerRegistry;
+    await expect(exportProductTree(registry, context, 'p')).rejects.toMatchObject({code, message:`Product source: ${code}`});
+  }
+});
+
+it('retries one transient read at the same position but never retries a restriction', async () => {
+  const good = fixture();
+  let attempts = 0;
+  const inputs: unknown[] = [];
+  const transient = { route: async (...args: Parameters<DomainLedgerRegistry['route']>) => {
+    attempts++;
+    inputs.push(args[2]);
+    if (attempts === 1) return {ok:false as const, error:{code:'unavailable' as const, message:'unavailable', ledgerId:'product', retryable:true}};
+    return good.route(...args);
+  }} as unknown as DomainLedgerRegistry;
+  const exported = await exportProductTree(transient, context, 'p', 5);
+  expect(exported.position).toBe(5);
+  expect(inputs[0]).toEqual(inputs[1]);
+  expect(attempts).toBeGreaterThan(1);
+  let denied = 0;
+  const restricted = {route: async () => {denied++; return {ok:false, error:{code:'restricted', message:'denied', ledgerId:'product', retryable:false}};}} as unknown as DomainLedgerRegistry;
+  await expect(exportProductTree(restricted, context, 'p')).rejects.toMatchObject({code:'restricted'});
+  expect(denied).toBe(1);
+});
+
+it('rejects a source that returns a different position than requested', async () => {
+  await expect(exportProductTree(fixture(), context, 'p', 4)).rejects.toThrow('Product source position mismatch');
+});

@@ -32,6 +32,8 @@ type adminCallRequest struct {
 	Participant     string          `json:"participant"`
 	ManagerGrant    string          `json:"manager_grant,omitempty"`
 	RecordID        string          `json:"record_id,omitempty"`
+	NodeID          string          `json:"node_id,omitempty"`
+	LinkID          string          `json:"link_id,omitempty"`
 	Payload         json.RawMessage `json:"payload"`
 }
 
@@ -78,11 +80,12 @@ func callAdmin(ctx context.Context, key ed25519.PrivateKey, input io.Reader, now
 	if d.Decode(&extra) != io.EOF {
 		return nil, fmt.Errorf("invalid admin request")
 	}
-	if !localService(request.Service) || (request.Endpoint != "/v1/administration/credentials" && request.Endpoint != "/v1/administration/grants" && request.Endpoint != "/v1/administration/foundation" && request.Endpoint != "/v1/administration/approvals" && request.Endpoint != "/v1/administration/authority" && request.Endpoint != "/v1/administration/approval") {
+	if !localService(request.Service) || (request.Endpoint != "/v1/administration/credentials" && request.Endpoint != "/v1/administration/grants" && request.Endpoint != "/v1/administration/connections" && request.Endpoint != "/v1/administration/participants" && request.Endpoint != "/v1/administration/authentication-policies" && request.Endpoint != "/v1/administration/foundation" && request.Endpoint != "/v1/administration/approvals" && request.Endpoint != "/v1/administration/authority" && request.Endpoint != "/v1/administration/authority-history" && request.Endpoint != "/v1/administration/approval" && request.Endpoint != "/v1/administration/organisation-onboarding" && request.Endpoint != "/v1/administration/organisation-onboarding?mode=inspect" && request.Endpoint != "/v1/administration/organisation-foundation") {
 		return nil, fmt.Errorf("invalid local administrative service")
 	}
-	read := request.Endpoint == "/v1/administration/authority" || request.Endpoint == "/v1/administration/approval"
-	if request.CertificateFile == "" || request.Tenant == "" || request.Issuer == "" || request.Audience == "" || request.Subject == "" || request.Participant == "" || (read && (request.ManagerGrant == "" || request.RecordID == "")) || (!read && (len(request.Payload) == 0 || !json.Valid(request.Payload))) {
+	read := request.Endpoint == "/v1/administration/authority" || request.Endpoint == "/v1/administration/authority-history" || request.Endpoint == "/v1/administration/approval"
+	history := request.Endpoint == "/v1/administration/authority-history"
+	if request.CertificateFile == "" || request.Tenant == "" || request.Issuer == "" || request.Audience == "" || request.Subject == "" || request.Participant == "" || (read && request.ManagerGrant == "") || (read && !history && request.RecordID == "") || (history && request.NodeID == "") || (history && strings.HasPrefix(request.NodeID, "connection:") != (request.LinkID != "")) || (!read && (len(request.Payload) == 0 || !json.Valid(request.Payload))) {
 		return nil, fmt.Errorf("invalid admin request")
 	}
 	transport, err := pinnedTransport(request.CertificateFile)
@@ -91,7 +94,7 @@ func callAdmin(ctx context.Context, key ed25519.PrivateKey, input io.Reader, now
 	}
 	defer transport.CloseIdleConnections()
 	scopes := []string{"people.grant"}
-	if request.Endpoint == "/v1/administration/foundation" {
+	if request.Endpoint == "/v1/administration/foundation" || request.Endpoint == "/v1/administration/organisation-foundation" {
 		scopes = append(scopes, "garden.genesis")
 	}
 	if request.Endpoint == "/v1/administration/approvals" || request.Endpoint == "/v1/administration/approval" {
@@ -105,12 +108,20 @@ func callAdmin(ctx context.Context, key ed25519.PrivateKey, input io.Reader, now
 	method, target := http.MethodPost, request.Service+request.Endpoint
 	if read {
 		method = http.MethodGet
-		grantParameter := "manager_grant"
-		if request.Endpoint == "/v1/administration/approval" {
-			grantParameter = "approval_grant"
+		if history {
+			values := url.Values{"manager_grant": []string{request.ManagerGrant}, "node_id": []string{request.NodeID}}
+			if request.LinkID != "" {
+				values.Set("link_id", request.LinkID)
+			}
+			target += "?" + values.Encode()
+		} else {
+			grantParameter := "manager_grant"
+			if request.Endpoint == "/v1/administration/approval" {
+				grantParameter = "approval_grant"
+			}
+			values := url.Values{grantParameter: []string{request.ManagerGrant}, "id": []string{request.RecordID}}
+			target += "?" + values.Encode()
 		}
-		values := url.Values{grantParameter: []string{request.ManagerGrant}, "id": []string{request.RecordID}}
-		target += "?" + values.Encode()
 	}
 	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(request.Payload))
 	if err != nil {

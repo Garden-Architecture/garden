@@ -12,6 +12,8 @@ import { productLedgerManifest } from './manifest.js';
 import { credentialProvider } from './credential.js';
 import { organisationLedgerManifest } from '../organisation/manifest.js';
 import { acquireOrganisationPerspective } from '../../core/runtime-store/organisation-context.js';
+import { navigationStatus } from './navigation-status.js';
+import { ScopedObservationRuntime } from './scoped-observation-runtime.js';
 
 const text = z.string().min(1).max(512);
 const requestSchema = z.object({ action: z.enum(['navigation', 'record','organisation']), reference: z.object({tenant:text,ledger:z.enum(['product','organisation']),id:text}).strict(), purpose: z.enum(['product-tree-navigation','organisation-navigation']) }).strict().superRefine((r,c)=>{
@@ -25,10 +27,30 @@ async function main(): Promise<void> {
  const request=requestSchema.parse(JSON.parse(input));
  const tenant=process.env.GARDEN_TENANT, base=process.env.GARDEN_PRODUCT_API, directory=process.env.GARDEN_EXPLORER_STATE_DIR;
  if (!tenant || !base || !directory || tenant!==request.reference.tenant) throw new Error('Runtime configuration unavailable');
+ const accessMode=process.env.GARDEN_EXPLORER_ACCESS_MODE;
+ if(accessMode!=='scoped' && accessMode!=='ledger-wide-legacy')throw new Error('Explicit Explorer access mode required');
  const proof=credentialProvider(process.env,base);
  const authenticatedProof=async()=>{const start=performance.now();try{return await proof();}finally{if(process.env.GARDEN_RUNTIME_TIMING==='1')console.error(JSON.stringify({kind:'authentication',ms:Math.round(performance.now()-start)}));}};
+ if(accessMode==='scoped') {
+  if(request.action==='organisation'||request.reference.ledger!=='product'){console.log(JSON.stringify({state:'unavailable'}));return;}
+  const product=process.env.GARDEN_SCOPED_PRODUCT, participant=process.env.GARDEN_SCOPED_PARTICIPANT, authority=process.env.GARDEN_SCOPED_AUTHORITY, expectedPolicy=process.env.GARDEN_SCOPED_POLICY, connection=process.env.GARDEN_SCOPED_CONNECTION;
+  if(!product||!participant||!authority||!expectedPolicy||!connection)throw new Error('Scoped observation configuration required');
+  const scope=join(directory,createHash('sha256').update(JSON.stringify([tenant,participant,product,authority,expectedPolicy,connection,request.reference.id,request.purpose])).digest('hex'));
+  const runtime=new ScopedObservationRuntime({tenant,product,participant,purpose:request.purpose,authority,expectedPolicy,connection,origin:base},new LocalInterests(scope,participant),async(url,init)=>{
+   const headers=new Headers(init.headers);headers.set('Authorization','Bearer '+await authenticatedProof());return fetch(url,{...init,headers});
+  });
+  const result=await runtime.acquire(request.reference.id,new Date(Date.now()+60*60*1000));
+  if(result.state!=='fresh'){console.log(JSON.stringify({state:result.state==='restricted'?'restricted':'unavailable'}));return;}
+  const {node,children,position,complete,disclosure}=result.value;
+  const provenance={accessMode:'scoped',expectedPolicy,disclosure};
+  if(request.action==='record') {
+   console.log(JSON.stringify({state:'fresh',value:{...provenance,authority:{tenant,ledger:'product'},position,node:{node_id:node.id,title:node.name,meta:{resource_type:node.type,data:node.attributes??{}}},associationsState:'unavailable'}}));return;
+  }
+  const view={root:{id:request.reference.id},position,complete,children:children.map(child=>({id:child.id,title:child.name,has_children:child.type!=='work-item'}))};
+  console.log(JSON.stringify({state:'fresh',value:{...provenance,tenant,ledger:'product',view}}));return;
+ }
  const registry=new DomainLedgerRegistry();registry.install(new HttpPostgresLedgerAdapter(productLedgerManifest,base,authenticatedProof));
- const context={actorId:process.env.GARDEN_PARTICIPANT_ID || 'participant:local',tenantId:tenant,namespaceId:'product',correlationId:'browser-explorer',capabilities:[]};
+ const context={actorId:'software:development-participant',tenantId:tenant,namespaceId:'product',correlationId:'browser-explorer',capabilities:[]};
  if(request.action==='organisation'||request.reference.ledger==='organisation') {
   const origin=process.env.GARDEN_ORGANISATION_API;
   if(!origin){console.log(JSON.stringify({state:'unavailable'}));return;}
@@ -91,7 +113,8 @@ async function main(): Promise<void> {
   const result=await registry.route('product','read',{id:link.to_node_id,position:String(list.position)},context);
   if(!result.ok) {console.log(JSON.stringify({state:result.error.code==='restricted'?'restricted':'unavailable'}));return;}
   const child=nodeView.parse(result.value);if(child.authority.tenant!==tenant||child.authority.ledger!=='product'||child.position!==list.position||child.node.node_id!==link.to_node_id)throw new Error('Navigation child mismatch');
-  children.push({id:child.node.node_id,title:child.node.title,has_children:child.node.meta.resource_type!=='work-item'});
+  const status=navigationStatus(child.node.meta.resource_type, child.node.meta.data);
+  children.push({id:child.node.node_id,title:child.node.title,has_children:child.node.meta.resource_type!=='work-item',...(child.node.meta.resource_type==='work-item'&&status?{status}: {})});
  }
  const view={root:{id:request.reference.id},position:list.position,complete:true,children};
  await new LocalJsonStore(scope).write('explorer-navigation',view);

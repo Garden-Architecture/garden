@@ -18,6 +18,8 @@ import (
 	"regexp"
 	"strconv"
 	"time"
+
+	"garden.local/architecture/internal/localgarden"
 )
 
 func createTLS(dir string, now time.Time) (string, error) {
@@ -67,8 +69,8 @@ func createTLS(dir string, now time.Time) (string, error) {
 }
 
 func run() error {
-	if !(len(os.Args) == 2 && (os.Args[1] == "init" || os.Args[1] == "architecture-init")) && !(len(os.Args) == 3 && os.Args[1] == "recovery-init" && regexp.MustCompile(`^recovery-[0-9a-f]{24}$`).MatchString(os.Args[2])) {
-		return fmt.Errorf("expected init, architecture-init or recovery-init <recovery-id>")
+	if !(len(os.Args) == 2 && (os.Args[1] == "init" || os.Args[1] == "architecture-init")) && !(len(os.Args) == 3 && ((os.Args[1] == "recovery-init" && regexp.MustCompile(`^recovery-[0-9a-f]{24}$`).MatchString(os.Args[2])) || os.Args[1] == "named-init")) {
+		return fmt.Errorf("expected init, architecture-init, named-init <name> or recovery-init <recovery-id>")
 	}
 	u, err := user.Lookup("garden-service")
 	if err != nil {
@@ -81,6 +83,13 @@ func run() error {
 	dir := filepath.Join(u.HomeDir, ".garden-service-tls")
 	if os.Args[1] == "architecture-init" {
 		dir = filepath.Join(u.HomeDir, ".garden-architecture-service-tls")
+	}
+	if os.Args[1] == "named-init" {
+		profile, e := localgarden.Named(os.Args[2])
+		if e != nil {
+			return e
+		}
+		dir = filepath.Join(u.HomeDir, profile.TLSDirectory)
 	}
 	if os.Args[1] == "recovery-init" {
 		root := filepath.Join(u.HomeDir, ".garden-operational-synthetic", os.Args[2])

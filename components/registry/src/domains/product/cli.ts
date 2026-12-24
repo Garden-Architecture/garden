@@ -11,6 +11,7 @@ import { coordinateApprovedPlan, inspectApprovedPlan } from '../../core/runtime-
 import { WorkItemDrafts } from './work-item-draft.js';
 import { ParticipantRuntime } from './participant-runtime.js';
 import { createDPoPKey, OAuthDPoPClient } from './oauth-dpop.js';
+import { dispatchScopedObservationCommand, isScopedObservationCommand, scopedObservationUsage } from './scoped-observation-cli.js';
 
 // Experimental loopback participant client; authentication is always checked
 // by the service. A credential is read from the environment, never arguments.
@@ -21,6 +22,11 @@ async function main(): Promise<void> {
   if (command === 'dpop-init' && args.length === 1) {
     await createDPoPKey(args[0]!);
     process.stdout.write('Participant DPoP key created.\n');
+    return;
+  }
+  if (command !== undefined && isScopedObservationCommand(command)) {
+    const result = await dispatchScopedObservationCommand(command, args, process.env);
+    process.stdout.write(JSON.stringify(result) + '\n');
     return;
   }
   const localOnly = command === 'runtime-show' || command === 'runtime-draft';
@@ -150,7 +156,7 @@ async function main(): Promise<void> {
     value = unwrap(await ledger().apply({ plan_id: args[0], plan_hash: args[1], approval_id: args[2] }, context));
   } else if (command === 'history' && args.length === 1) {
     value = unwrap(await ledger().history({ plan_id: args[0] }, context));
-  } else throw new Error('Usage: session <product> [work-item] | runtime-refresh <product> [work-item] | runtime-show <product> [work-item] | runtime-draft <product> <work-item> (description on stdin) | runtime-draft-plan <product> <work-item> <draft> [reviewed-position] | tree <product> [position] | tree-version <product> <version> | node <id> | inspect-receipt <plan> <hash> | runtime-reconcile-outcome <plan> <hash> <actor> <observe-grant> <purpose> | material-stage <file> | material-content <id> | plan, identity-audit, identity-audit-plan or prepare-initial-load (JSON on stdin) | runtime-apply <plan> <hash> <authorization> | apply <plan> <hash> <authorization> | history <plan>');
+  } else throw new Error(`Usage: session <product> [work-item] | runtime-refresh <product> [work-item] | runtime-show <product> [work-item] | runtime-draft <product> <work-item> (description on stdin) | runtime-draft-plan <product> <work-item> <draft> [reviewed-position] | tree <product> [position] | tree-version <product> <version> | node <id> | inspect-receipt <plan> <hash> | runtime-reconcile-outcome <plan> <hash> <actor> <observe-grant> <purpose> | material-stage <file> | material-content <id> | plan, identity-audit, identity-audit-plan or prepare-initial-load (JSON on stdin) | runtime-apply <plan> <hash> <authorization> | apply <plan> <hash> <authorization> | history <plan> | ${scopedObservationUsage()}`);
   process.stdout.write(JSON.stringify(value) + '\n');
 }
 main().catch((error: unknown) => { process.stderr.write((error instanceof Error ? error.message : 'Product request failed') + '\n'); process.exitCode = 1; });

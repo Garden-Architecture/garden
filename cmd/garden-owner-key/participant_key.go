@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"garden.local/architecture/internal/auth"
 	"garden.local/architecture/internal/domain"
 	"garden.local/architecture/internal/productledger"
 )
@@ -100,7 +101,7 @@ func setupKeyParticipant(ctx context.Context, dir, service, cert, fingerprint, p
 func participantValidity(tenant string, now time.Time, days int) (time.Time, time.Time) {
 	from := now.Add(-time.Minute).UTC()
 	until := now.Add(time.Duration(days) * 24 * time.Hour).UTC()
-	if tenant == "garden.architecture" {
+	if tenant == "garden.architecture" || strings.HasPrefix(tenant, "garden.named.") {
 		until = from.Add(time.Duration(days) * 24 * time.Hour)
 	}
 	return from, until
@@ -110,6 +111,10 @@ func setupScopedKeyParticipant(ctx context.Context, dir, service, cert, fingerpr
 	tenant, issuer, audience := ownerProfile(dir)
 	raw, err := base64.StdEncoding.DecodeString(public)
 	if err != nil || len(raw) != ed25519.PublicKeySize || base64.StdEncoding.EncodeToString(raw) != public || days < 1 || days > 30 {
+		return "", "", fmt.Errorf("invalid participant key enrollment")
+	}
+	normalized, err := auth.NormalizeParticipantPublicKey(auth.ParticipantAlgorithmEd25519, raw)
+	if err != nil {
 		return "", "", fmt.Errorf("invalid participant key enrollment")
 	}
 	state, err := loadNamedSetup(dir, name)
@@ -125,22 +130,22 @@ func setupScopedKeyParticipant(ctx context.Context, dir, service, cert, fingerpr
 		grant := map[string]interface{}{"id": grantID, "subject": participant, "permission": "routine", "target_ledger": "product", "effective_from": from, "effective_until": until, "target_resource": product, "policy_version": productledger.RoutinePolicyVersion, "allowed_resources": jobs, "allowed_increments": increments}
 		payload, _ := json.Marshal(map[string]interface{}{"manager_grant": "grant:owner-manager", "action": "create", "grant": grant})
 		state.Steps = append(state.Steps, setupStep{ID: grantID, Endpoint: "/v1/administration/grants", Payload: payload, Expected: map[string]interface{}{"kind": "authority-grant", "subject": participant, "permission": "routine", "target_ledger": "product", "target_resource": product, "policy_version": productledger.RoutinePolicyVersion, "allowed_resources": interfaces(jobs), "allowed_increments": interfaces(increments), "status": "active", "effective_from": from.Format(time.RFC3339Nano), "effective_until": until.Format(time.RFC3339Nano)}})
-		credential := map[string]interface{}{"id": state.CredentialID, "subject": "software:local-participant", "participant": participant, "issuer": issuer, "audience": audience, "scopes": scopes, "effective_from": from, "effective_until": until, "participant_public_key": public}
+		credential := map[string]interface{}{"id": state.CredentialID, "subject": "software:local-participant", "participant": participant, "issuer": issuer, "audience": audience, "scopes": scopes, "effective_from": from, "effective_until": until, "participant_public_key": public, "participant_key_algorithm": normalized.Algorithm, "participant_key_fingerprint": normalized.Fingerprint}
 		payload, _ = json.Marshal(map[string]interface{}{"manager_grant": "grant:owner-manager", "target_ledger": "product", "action": "issue", "credential": credential})
-		state.Steps = append(state.Steps, setupStep{ID: state.CredentialID, Endpoint: "/v1/administration/credentials", Payload: payload, Expected: map[string]interface{}{"kind": "participant-credential", "subject": "software:local-participant", "participant": participant, "issuer": issuer, "audience": audience, "target_ledger": "product", "status": "active", "effective_from": from.Format(time.RFC3339Nano), "effective_until": until.Format(time.RFC3339Nano), "allowed_scopes": interfaces(scopes), "participant_public_key": public}})
+		state.Steps = append(state.Steps, setupStep{ID: state.CredentialID, Endpoint: "/v1/administration/credentials", Payload: payload, Expected: map[string]interface{}{"kind": "participant-credential", "subject": "software:local-participant", "participant": participant, "issuer": issuer, "audience": audience, "target_ledger": "product", "status": "active", "effective_from": from.Format(time.RFC3339Nano), "effective_until": until.Format(time.RFC3339Nano), "allowed_scopes": interfaces(scopes), "participant_public_key": public, "participant_key_algorithm": normalized.Algorithm, "participant_key_fingerprint": normalized.Fingerprint}})
 		if err = saveNamedSetup(dir, name, state, true); err != nil {
 			return "", "", err
 		}
 	} else if err != nil {
 		return "", "", err
 	}
-	if state.CertificateFingerprint != fingerprint || len(state.Steps) != 2 || state.Expires <= now.Unix() || state.Steps[1].Expected["participant_public_key"] != public || state.TokenFile != bindingName || state.Steps[0].Expected["subject"] != participant || state.Steps[0].Expected["target_resource"] != product || !reflect.DeepEqual(state.Steps[0].Expected["allowed_resources"], interfaces(jobs)) || !reflect.DeepEqual(state.Steps[0].Expected["allowed_increments"], interfaces(increments)) || !reflect.DeepEqual(state.Steps[1].Expected["allowed_scopes"], interfaces(scopes)) {
+	if state.CertificateFingerprint != fingerprint || len(state.Steps) != 2 || state.Expires <= now.Unix() || state.Steps[1].Expected["participant_public_key"] != public || state.Steps[1].Expected["participant_key_algorithm"] != normalized.Algorithm || state.Steps[1].Expected["participant_key_fingerprint"] != normalized.Fingerprint || state.TokenFile != bindingName || state.Steps[0].Expected["subject"] != participant || state.Steps[0].Expected["target_resource"] != product || !reflect.DeepEqual(state.Steps[0].Expected["allowed_resources"], interfaces(jobs)) || !reflect.DeepEqual(state.Steps[0].Expected["allowed_increments"], interfaces(increments)) || !reflect.DeepEqual(state.Steps[1].Expected["allowed_scopes"], interfaces(scopes)) {
 		return "", "", fmt.Errorf("recovery key enrollment conflicts or expired")
 	}
 	if err = reconcileSetup(ctx, dir, name, service, cert, key, now, &state); err != nil {
 		return "", "", err
 	}
-	config := map[string]interface{}{"credential_id": state.CredentialID, "subject": "software:local-participant", "participant": participant, "tenant": tenant, "issuer": issuer, "audience": audience, "scopes": scopes, "effective_until": state.Expires}
+	config := map[string]interface{}{"credential_id": state.CredentialID, "subject": "software:local-participant", "participant": participant, "tenant": tenant, "issuer": issuer, "audience": audience, "scopes": scopes, "effective_until": state.Expires, "algorithm": normalized.Algorithm, "fingerprint": normalized.Fingerprint}
 	data, err := json.Marshal(config)
 	if err != nil {
 		return "", "", err

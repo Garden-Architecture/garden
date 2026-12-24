@@ -17,9 +17,11 @@ import (
 // GrantAdmin exposes governed grant changes; the durable manager grant, not
 // the signing key or endpoint, authorizes each effect.
 type GrantAdmin struct {
-	Verifier auth.Verifier
-	Tenant   string
-	Manage   func(context.Context, string, string, governance.Grant) (*domain.Operation, error)
+	Verifier          auth.Verifier
+	Tenant            string
+	Manage            func(context.Context, string, string, governance.Grant) (*domain.Operation, error)
+	AllowOrganisation bool
+	AllowDecision     bool
 }
 
 func (s GrantAdmin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -60,6 +62,7 @@ func (s GrantAdmin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			EffectiveUntil    time.Time                    `json:"effective_until"`
 			TargetResource    string                       `json:"target_resource"`
 			PolicyVersion     string                       `json:"policy_version"`
+			Purpose           string                       `json:"purpose"`
 			AllowedResources  []string                     `json:"allowed_resources"`
 			AllowedIncrements []string                     `json:"allowed_increments"`
 			DescriptionEdits  []governance.DescriptionEdit `json:"description_edits"`
@@ -72,12 +75,12 @@ func (s GrantAdmin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var extra interface{}
-	if d.Decode(&extra) != io.EOF || request.ManagerGrant == "" || request.Grant.ID == "" || request.Grant.TargetLedger != "product" || (request.Action != "create" && request.Action != "amend" && request.Action != "revoke") {
+	if d.Decode(&extra) != io.EOF || request.ManagerGrant == "" || request.Grant.ID == "" || !allowedDecisionAdministrationTarget(request.Grant.TargetLedger, s.AllowOrganisation, s.AllowDecision) || (request.Action != "create" && request.Action != "amend" && request.Action != "revoke") {
 		http.Error(w, "invalid request", http.StatusBadRequest)
 		return
 	}
 	g := request.Grant
-	grant := governance.Grant{ID: g.ID, Subject: g.Subject, Permission: g.Permission, TargetLedger: g.TargetLedger, EffectiveFrom: g.EffectiveFrom, EffectiveUntil: g.EffectiveUntil, TargetResource: g.TargetResource, PolicyVersion: g.PolicyVersion, AllowedResources: g.AllowedResources, AllowedIncrements: g.AllowedIncrements, DescriptionEdits: g.DescriptionEdits}
+	grant := governance.Grant{ID: g.ID, Subject: g.Subject, Permission: g.Permission, TargetLedger: g.TargetLedger, EffectiveFrom: g.EffectiveFrom, EffectiveUntil: g.EffectiveUntil, TargetResource: g.TargetResource, PolicyVersion: g.PolicyVersion, Purpose: g.Purpose, AllowedResources: g.AllowedResources, AllowedIncrements: g.AllowedIncrements, DescriptionEdits: g.DescriptionEdits}
 	op, err := s.Manage(ctx, request.ManagerGrant, request.Action, grant)
 	if err != nil || op == nil {
 		http.Error(w, "request rejected", http.StatusForbidden)

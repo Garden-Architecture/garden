@@ -56,6 +56,23 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	productObservation, err := binaryEnv("GARDEN_PRODUCT_OBSERVATION")
+	if err != nil {
+		return err
+	}
+	organisationObservation, err := binaryEnv("GARDEN_ORGANISATION_OBSERVATION")
+	if err != nil {
+		return err
+	}
+	decisionObservation, err := binaryEnv("GARDEN_DECISION_OBSERVATION")
+	if err != nil {
+		return err
+	}
+	decisionObservationAdmin, err := binaryEnv("GARDEN_DECISION_OBSERVATION_ADMIN")
+	if err != nil {
+		return err
+	}
+	authPolicyID := os.Getenv("GARDEN_AUTH_POLICY_ID")
 	if (dpopRequired || nonceRequired) && authMode != "oidc" {
 		return fmt.Errorf("DPoP requires OIDC authentication")
 	}
@@ -115,6 +132,9 @@ func run() error {
 	if authMode == "legacy" && (rawKey == "") == (rawPublic == "") {
 		return fmt.Errorf("configure exactly one authentication verifier")
 	}
+	if authPolicyID != "" && !((authMode == "oidc" && !dpopRequired) || (authMode == "legacy" && rawPublic != "")) {
+		return fmt.Errorf("governed authentication policy requires OIDC without DPoP or legacy public-key verification")
+	}
 
 	address := os.Getenv("GARDEN_BIND")
 	if address == "" {
@@ -146,6 +166,9 @@ func run() error {
 	if os.Getenv("GARDEN_ADMIN_DECISION_DSN") != "" && os.Getenv("GARDEN_ADMIN_PEOPLE_DSN") == "" {
 		return fmt.Errorf("Decision administration requires People administration")
 	}
+	if decisionObservationAdmin && os.Getenv("GARDEN_ADMIN_PEOPLE_DSN") == "" {
+		return fmt.Errorf("Decision observation administration requires the People administration boundary")
+	}
 	target, err := store.NewPostgresStore(targetDSN)
 	if err != nil {
 		return fmt.Errorf("target Ledger unavailable")
@@ -164,7 +187,47 @@ func run() error {
 	sources := gardengate.LedgerSources{People: people, Decisions: decisions, TargetLedger: ledgerID, Now: time.Now}
 	gate := gardengate.PrincipalGate{Tenant: tenant, Gate: gardengate.Gate{Approvals: sources, Authority: sources, Now: time.Now}}
 	checkCredential := func(ctx context.Context, p auth.Principal, at time.Time) error {
-		return governance.CheckCredential(ctx, people, p, ledgerID, at)
+		if err := governance.CheckCredential(ctx, people, p, ledgerID, at); err != nil {
+			return err
+		}
+		if authPolicyID == "" {
+			return nil
+		}
+		if p.Issuer != issuer {
+			return fmt.Errorf("authentication policy context unavailable")
+		}
+		policy, err := governance.ResolveAuthenticationPolicy(ctx, people, tenant, ledgerID, issuer, authPolicyID, at)
+		if err != nil {
+			return err
+		}
+		switch p.AuthKind {
+		case auth.AuthKindParticipantKey:
+			if p.AuthPolicy != authPolicyID || p.AuthAlgorithm == "" {
+				return fmt.Errorf("authentication policy context unavailable")
+			}
+			return policy.CheckParticipantAlgorithm(p.AuthAlgorithm, at)
+		case auth.AuthKindOIDC:
+			if p.AuthPolicy != authPolicyID || p.AuthAlgorithm == "" {
+				return fmt.Errorf("authentication policy context unavailable")
+			}
+			if err := policy.CheckTokenAlgorithm(p.AuthAlgorithm, at); err != nil {
+				return err
+			}
+			if dpopRequired {
+				if p.AuthProofAlgorithm == "" {
+					return fmt.Errorf("authentication proof policy context unavailable")
+				}
+				return policy.CheckProofAlgorithm(p.AuthProofAlgorithm, at)
+			}
+			return nil
+		case auth.AuthKindIssuer:
+			if p.AuthAlgorithm == "" {
+				return fmt.Errorf("authentication policy context unavailable")
+			}
+			return policy.CheckTokenAlgorithm(p.AuthAlgorithm, at)
+		default:
+			return fmt.Errorf("authentication policy context unavailable")
+		}
 	}
 	if authMode == "oidc" || len(public) > 0 {
 		gate.CheckCredential = checkCredential
@@ -205,8 +268,13 @@ func run() error {
 		legacy := auth.Verifier{Key: key, PublicKey: public, Issuer: issuer, Audience: audience, Now: time.Now, ParticipantChallenges: challenges}
 		if len(public) > 0 {
 			legacy.CheckCredential = checkCredential
-			legacy.ParticipantKey = func(ctx context.Context, p auth.Principal, at time.Time) (ed25519.PublicKey, error) {
-				return governance.ParticipantPublicKey(ctx, people, p, ledgerID, at)
+			legacy.ParticipantKey = func(ctx context.Context, p auth.Principal, at time.Time) (auth.ParticipantKey, error) {
+				return governance.ResolveParticipantKey(ctx, people, p, ledgerID, at)
+			}
+			if authPolicyID != "" {
+				legacy.ParticipantPolicy = func(ctx context.Context, p auth.Principal, at time.Time) (auth.AlgorithmPolicy, error) {
+					return governance.ResolveAuthenticationPolicy(ctx, people, tenant, ledgerID, issuer, authPolicyID, at)
+				}
 			}
 		}
 		apiAuthenticator = legacy
@@ -232,6 +300,10 @@ func run() error {
 				}
 			}
 			oidcAuthenticator, e = auth.NewDPoPAccessTokenAuthenticator(discoveryContext, issuer, audience, resolveIdentity, store.NewDPoPReplayStore(target), nonces, time.Now)
+		} else if authPolicyID != "" {
+			oidcAuthenticator, e = auth.NewPolicyOIDCAccessTokenAuthenticator(discoveryContext, issuer, audience, resolveIdentity, func(ctx context.Context, tokenIssuer string, at time.Time) (auth.AlgorithmPolicy, error) {
+				return governance.ResolveAuthenticationPolicy(ctx, people, tenant, ledgerID, tokenIssuer, authPolicyID, at)
+			}, time.Now)
 		} else {
 			oidcAuthenticator, e = auth.NewOIDCAccessTokenAuthenticator(discoveryContext, issuer, audience, resolveIdentity, time.Now)
 		}
@@ -274,8 +346,62 @@ func run() error {
 			return err
 		}
 	}
+	if err := validateProductObservation(productObservation, ledgerID, connectionRequired, authMode, len(public) > 0); err != nil {
+		return err
+	}
+	if productObservation {
+		observation := api.ProductObservation{
+			Verifier: apiAuthenticator, People: people, Product: target, Tenant: tenant, Now: time.Now, CheckCredential: checkCredential,
+			CheckConnection: func(ctx context.Context, p auth.Principal, id, purpose string, at time.Time) error {
+				_, err := governance.CheckConnection(ctx, people, p, id, "product", purpose, "read", at)
+				return err
+			},
+			CheckProductAuthority: func(ctx context.Context, st *store.PostgresStore, tenant string) error {
+				if err := ledgeridentity.Require(ctx, st, ledgeridentity.Identity{Tenant: tenant, Ledger: "product", Validator: productledger.ValidatorID}); err != nil {
+					return err
+				}
+				return ledgeridentity.RequireActiveValidator(ctx, st, productledger.ValidatorID, productledger.LegacyVersionValidatorID, productledger.VersionValidatorID, productledger.SelectedVersionValidatorID, productledger.ContributionValidatorID)
+			},
+		}
+		baseMux.Handle("/v1/product-observation", observation)
+		materialObservation := api.ProductScopedResourceObservation{Verifier: observation.Verifier, People: observation.People, Product: observation.Product, Tenant: observation.Tenant, MaterialRoot: os.Getenv("GARDEN_MATERIAL_DIR"), Now: observation.Now, CheckCredential: observation.CheckCredential, CheckConnection: observation.CheckConnection, CheckProductAuthority: observation.CheckProductAuthority}
+		baseMux.Handle("/v1/product-material-observation", materialObservation)
+		baseMux.Handle("/v1/product-material-content-observation", materialObservation)
+		baseMux.Handle("/v1/product-contribution-observation", materialObservation)
+	}
+	if organisationObservation {
+		if ledgerID != "organisation" || !connectionRequired || (authMode != "oidc" && len(public) == 0) {
+			return fmt.Errorf("Organisation observation requires an Organisation Ledger, authenticated participants and Trusted Connections")
+		}
+		baseMux.Handle("/v1/organisation-observation", api.OrganisationObservation{
+			Verifier: apiAuthenticator, People: people, Organisation: target, Tenant: tenant, Now: time.Now, CheckCredential: checkCredential,
+			CheckConnection: func(ctx context.Context, p auth.Principal, id, purpose string, at time.Time) error {
+				_, err := governance.CheckConnection(ctx, people, p, id, "organisation", purpose, "read", at)
+				return err
+			},
+			CheckOrganisationAuthority: func(ctx context.Context, st *store.PostgresStore, tenant string) error {
+				if err := ledgeridentity.Require(ctx, st, ledgeridentity.Identity{Tenant: tenant, Ledger: "organisation", Validator: organisationledger.ValidatorID}); err != nil {
+					return err
+				}
+				return ledgeridentity.RequireActiveValidator(ctx, st, organisationledger.ValidatorID)
+			},
+		})
+	}
+	if err := validateDecisionObservation(decisionObservation, ledgerID, connectionRequired, authMode, len(public) > 0); err != nil {
+		return err
+	}
+	if decisionObservation {
+		baseMux.Handle("/v1/decision-observation", newDecisionObservation(apiAuthenticator, people, target, tenant, time.Now, checkCredential))
+	}
 	baseMux.Handle("/", ledgerAPI)
 	var handler http.Handler = baseMux
+	renewalEnabled, err := binaryEnv("GARDEN_SCOPED_CREDENTIAL_RENEWAL")
+	if err != nil {
+		return err
+	}
+	if renewalEnabled && os.Getenv("GARDEN_ADMIN_PEOPLE_DSN") == "" {
+		return fmt.Errorf("scoped renewal requires the People administration boundary")
+	}
 	if adminDSN := os.Getenv("GARDEN_ADMIN_PEOPLE_DSN"); adminDSN != "" {
 		if profile != "local-owner" || ledgerID != "product" || len(public) == 0 {
 			return fmt.Errorf("credential administration requires the local owner Product profile")
@@ -286,20 +412,51 @@ func run() error {
 		}
 		defer adminStore.Close()
 		adminVerifier := auth.Verifier{PublicKey: public, Issuer: issuer, Audience: audience, Now: time.Now}
-		admin := api.CredentialAdmin{Tenant: tenant, Verifier: adminVerifier, Manage: func(ctx context.Context, grant, target, action string, credential governance.Credential) (*domain.Operation, error) {
+		onboardingEnabled, e := binaryEnv("GARDEN_ORGANISATION_ONBOARDING")
+		if e != nil {
+			return e
+		}
+		organisationAdmin, e := binaryEnv("GARDEN_ORGANISATION_ADMIN")
+		if e != nil {
+			return e
+		}
+		if onboardingEnabled && !organisationAdmin {
+			return fmt.Errorf("Organisation onboarding requires explicit Organisation administration")
+		}
+		admin := api.CredentialAdmin{Tenant: tenant, Verifier: adminVerifier, AllowOrganisation: organisationAdmin, AllowDecision: decisionObservationAdmin, Manage: func(ctx context.Context, grant, target, action string, credential governance.Credential) (*domain.Operation, error) {
 			return governance.ManageCredential(ctx, adminStore, tenant, grant, target, action, credential, time.Now)
 		}}
 		mux := http.NewServeMux()
+		if onboardingEnabled {
+			mux.Handle("/v1/administration/organisation-onboarding", api.OrganisationOnboardingAdmin{Tenant: tenant, Verifier: adminVerifier, Apply: func(ctx context.Context, request governance.OrganisationOnboarding, signature string) (*domain.Operation, error) {
+				return governance.OnboardOrganisationManager(ctx, adminStore, tenant, public, request, signature, time.Now)
+			}, Inspect: func(ctx context.Context, request governance.OrganisationOnboarding, signature string) (string, *domain.Operation, error) {
+				return governance.InspectOrganisationOnboarding(ctx, adminStore, tenant, public, request, signature, time.Now)
+			}})
+		}
 		mux.Handle("/v1/administration/credentials", admin)
+		if renewalEnabled {
+			mux.Handle("/v1/scoped-credential-renewal", api.ScopedCredentialRenewal{Verifier: adminVerifier, Target: "product", Renew: func(ctx context.Context, grant, connection, newID string, until time.Time) (*domain.Operation, error) {
+				return governance.RenewScopedCredential(ctx, adminStore, tenant, "product", grant, connection, newID, until, time.Now)
+			}})
+		}
 		identityBinding := api.IdentityBindingAdmin{Tenant: tenant, Verifier: adminVerifier, Manage: func(ctx context.Context, manager, target, action string, binding governance.IdentityBinding) (*domain.Operation, error) {
 			return governance.ManageIdentityBinding(ctx, adminStore, tenant, manager, target, action, binding, time.Now)
 		}}
 		mux.Handle("/v1/administration/identity-bindings", identityBinding)
-		connectionAdmin := api.ConnectionAdmin{Tenant: tenant, Verifier: adminVerifier, Manage: func(ctx context.Context, manager, action string, connection governance.Connection) (*domain.Operation, error) {
+		connectionAdmin := api.ConnectionAdmin{Tenant: tenant, Verifier: adminVerifier, AllowDecision: decisionObservationAdmin, Manage: func(ctx context.Context, manager, action string, connection governance.Connection) (*domain.Operation, error) {
 			return governance.ManageConnection(ctx, adminStore, tenant, manager, action, connection, time.Now)
 		}}
 		mux.Handle("/v1/administration/connections", connectionAdmin)
-		grantAdmin := api.GrantAdmin{Tenant: tenant, Verifier: adminVerifier, Manage: func(ctx context.Context, manager, action string, grant governance.Grant) (*domain.Operation, error) {
+		participantAdmin := api.ParticipantAdmin{Tenant: tenant, Verifier: adminVerifier, AllowOrganisation: organisationAdmin, Manage: func(ctx context.Context, manager, target, action string, participant governance.Participant) (*domain.Operation, error) {
+			return governance.ManageParticipant(ctx, adminStore, tenant, manager, target, action, participant, time.Now)
+		}}
+		mux.Handle("/v1/administration/participants", participantAdmin)
+		authenticationPolicyAdmin := api.AuthenticationPolicyAdmin{Tenant: tenant, Verifier: adminVerifier, AllowOrganisation: organisationAdmin, Manage: func(ctx context.Context, manager, target, action, id, issuer string, policy auth.AlgorithmPolicy) (*domain.Operation, error) {
+			return governance.ManageAuthenticationPolicy(ctx, adminStore, tenant, manager, target, action, id, issuer, policy, time.Now)
+		}}
+		mux.Handle("/v1/administration/authentication-policies", authenticationPolicyAdmin)
+		grantAdmin := api.GrantAdmin{Tenant: tenant, Verifier: adminVerifier, AllowOrganisation: organisationAdmin, AllowDecision: decisionObservationAdmin, Manage: func(ctx context.Context, manager, action string, grant governance.Grant) (*domain.Operation, error) {
 			return governance.ManageGrant(ctx, adminStore, tenant, manager, action, grant, time.Now)
 		}}
 		mux.Handle("/v1/administration/grants", grantAdmin)
@@ -308,10 +465,6 @@ func run() error {
 			e := adminStore.InWriteTransaction(ctx, func(locked context.Context) error {
 				actor, ok := auth.FromContext(locked)
 				if !ok {
-					return fmt.Errorf("authority denied")
-				}
-				allowed, e := governance.CheckGrant(locked, adminStore, managerID, actor.Participant, "manage", "product", time.Now())
-				if e != nil || !allowed {
 					return fmt.Errorf("authority denied")
 				}
 				position, e := adminStore.ResolveAsOf(locked, domain.AsOf{})
@@ -327,9 +480,18 @@ func run() error {
 				if e != nil {
 					return e
 				}
+				if n == nil {
+					return fmt.Errorf("authority denied")
+				}
 				kind, _ := n.Meta["kind"].(string)
 				target, _ := n.Meta["target_ledger"].(string)
-				if (kind != "authority-grant" && kind != "participant-credential" && kind != "external-identity-binding") || target != "product" {
+				productOrganisation := (kind == "authority-grant" || kind == "participant-credential" || kind == "external-identity-binding" || kind == "trusted-connection" || kind == "authentication-algorithm-policy") && (target == "product" || (organisationAdmin && target == "organisation"))
+				decision := decisionObservationAdmin && target == "decision" && (kind == "authority-grant" || kind == "participant-credential" || kind == "trusted-connection")
+				if !productOrganisation && !decision {
+					return fmt.Errorf("authority denied")
+				}
+				allowed, e := governance.CheckGrant(locked, adminStore, managerID, actor.Participant, "manage", target, time.Now())
+				if e != nil || !allowed {
 					return fmt.Errorf("authority denied")
 				}
 				result = n
@@ -338,23 +500,21 @@ func run() error {
 			return result, e
 		}}
 		mux.Handle("/v1/administration/authority", authorityRead)
+		authorityHistory := api.AuthorityHistoryRead{Tenant: tenant, Verifier: adminVerifier, Lookup: authorityHistoryLookupWithDecision(adminStore, tenant, organisationAdmin, decisionObservationAdmin, time.Now)}
+		mux.Handle("/v1/administration/authority-history", authorityHistory)
 		if decisionAdminDSN := os.Getenv("GARDEN_ADMIN_DECISION_DSN"); decisionAdminDSN != "" {
 			decisionAdmin, e := store.NewPostgresStore(decisionAdminDSN)
 			if e != nil {
 				return fmt.Errorf("Decision authority unavailable")
 			}
 			defer decisionAdmin.Close()
-			approval := api.ApprovalAdmin{Tenant: tenant, Verifier: adminVerifier, Approve: func(ctx context.Context, req api.ApprovalRequest) (*domain.Operation, error) {
+			approval := api.ApprovalAdmin{Tenant: tenant, Verifier: adminVerifier, AllowOrganisation: organisationAdmin, Approve: func(ctx context.Context, req api.ApprovalRequest) (*domain.Operation, error) {
 				return governance.Approve(ctx, people, decisionAdmin, tenant, req.ApprovalGrant, req.TargetLedger, req.DecisionID, req.PlanID, req.PlanHash, req.Executor, req.ExecutionGrant, req.Expires, time.Now)
 			}}
 			mux.Handle("/v1/administration/approvals", approval)
 			approvalRead := api.ApprovalRead{Tenant: tenant, Verifier: adminVerifier, Lookup: func(ctx context.Context, grantID, nodeID string) (*domain.Node, error) {
 				actor, ok := auth.FromContext(ctx)
 				if !ok {
-					return nil, fmt.Errorf("authority denied")
-				}
-				allowed, e := governance.CheckGrant(ctx, people, grantID, actor.Participant, "approve", "product", time.Now())
-				if e != nil || !allowed {
 					return nil, fmt.Errorf("authority denied")
 				}
 				position, e := decisions.ResolveAsOf(ctx, domain.AsOf{})
@@ -372,8 +532,12 @@ func run() error {
 				}
 				kind, _ := n.Meta["kind"].(string)
 				target, _ := n.Meta["target_ledger"].(string)
-				if kind != "plan-approval" || target != "product" {
+				if kind != "plan-approval" || (target != "product" && !(organisationAdmin && target == "organisation")) {
 					return nil, fmt.Errorf("approval denied")
+				}
+				allowed, e := governance.CheckGrant(ctx, people, grantID, actor.Participant, "approve", target, time.Now())
+				if e != nil || !allowed {
+					return nil, fmt.Errorf("authority denied")
 				}
 				return n, nil
 			}}
@@ -418,6 +582,13 @@ func run() error {
 		}
 		return err
 	}
+}
+
+func validateProductObservation(enabled bool, ledgerID string, connectionRequired bool, authMode string, hasPublic bool) error {
+	if enabled && (ledgerID != "product" || !connectionRequired || (authMode != "oidc" && !hasPublic)) {
+		return fmt.Errorf("Product observation requires a Product Ledger, authenticated participants and Trusted Connections")
+	}
+	return nil
 }
 
 // The local operational profile must never expose a verifier capable of

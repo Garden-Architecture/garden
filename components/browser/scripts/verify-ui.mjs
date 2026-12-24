@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, writeFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-const output = "context/evidence/ui-refinement-0.2";
+const output = "context/evidence/ui-verification";
 mkdirSync(output, { recursive: true });
 const cache = path.join(homedir(), "Library/Caches/ms-playwright");
 const cached = existsSync(cache)

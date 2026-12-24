@@ -66,6 +66,26 @@ func TestValidateStagedArchive(t *testing.T) {
 	}
 }
 
+func TestMaterialAvailabilityReportMustBeExplicitAndSafe(t *testing.T) {
+	good := `{"local_references":15,"available":0,"missing":15,"invalid_metadata":0,"unsafe_or_corrupt":0,"size_mismatch":0,"root_unavailable":false}`
+	value, err := parseMaterialAvailability([]byte(good), 15)
+	if err != nil || value.Missing != 15 {
+		t.Fatalf("valid report: %v", err)
+	}
+	for _, bad := range []string{
+		`{"local_references":0,"available":0,"missing":0}`,
+		`{"local_references":null,"available":0,"missing":0,"invalid_metadata":0,"unsafe_or_corrupt":0,"size_mismatch":0,"root_unavailable":false}`,
+		`{"local_references":15,"available":0,"missing":15,"invalid_metadata":0,"unsafe_or_corrupt":1,"size_mismatch":0,"root_unavailable":false}`,
+	} {
+		if _, err = parseMaterialAvailability([]byte(bad), 15); err == nil {
+			t.Fatal("unsafe report accepted")
+		}
+	}
+	if _, err = parseMaterialAvailability([]byte(good), 14); err == nil {
+		t.Fatal("wrong acknowledgement accepted")
+	}
+}
+
 func TestSyntheticArchiveSealingAndTamperRejection(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("macOS system CMS integration")
@@ -176,6 +196,52 @@ func TestSyntheticArchiveSealingAndTamperRejection(t *testing.T) {
 	}
 	if err = backup.Verify(bytes.NewReader(actualCipher), actualManifest, recipient, signer, signerFingerprint); err == nil {
 		t.Fatal("operational archive accepted as synthetic")
+	}
+	namedID := "backup-bbbbbbbbbbbbbbbbbbbbbbbb"
+	namedHeads := append(append([]backup.LedgerHead(nil), heads...), backup.LedgerHead{Ledger: "organisation", Position: 5})
+	if err = sealForTenant(context.Background(), source, recPath, fingerprint, signerPath, signerKey, output, namedID, namedHeads, now, "garden.named.candidate"); err != nil {
+		t.Fatal(err)
+	}
+	if err = verifyUpgradeBackupForTenant(output, namedID, recPath, signerPath, namedHeads, "garden.named.candidate"); err != nil {
+		t.Fatalf("named backup: %v", err)
+	}
+	if err = verifyUpgradeBackupForTenant(output, namedID, recPath, signerPath, heads, "garden.named.candidate"); err == nil {
+		t.Fatal("Organisation omission accepted")
+	}
+	if err = verifyUpgradeBackupForTenant(output, namedID, recPath, signerPath, namedHeads, "garden.named.other"); err == nil {
+		t.Fatal("wrong named Garden accepted")
+	}
+	partialID := "backup-cccccccccccccccccccccccc"
+	availability := &backup.MaterialAvailability{LocalReferences: 15, Available: 0, Missing: 15}
+	if err = sealForTenantWithAvailability(context.Background(), source, recPath, fingerprint, signerPath, signerKey, output, partialID, namedHeads, now, "garden.named.candidate", availability); err != nil {
+		t.Fatal(err)
+	}
+	if err = verifyUpgradeBackupForTenant(output, partialID, recPath, signerPath, namedHeads, "garden.named.candidate"); err == nil {
+		t.Fatal("partial backup accepted without acknowledgement")
+	}
+	wanted := 15
+	if err = verifyUpgradeBackupForTenantWithAvailability(output, partialID, recPath, signerPath, namedHeads, "garden.named.candidate", &wanted); err != nil {
+		t.Fatal(err)
+	}
+	wanted = 14
+	if err = verifyUpgradeBackupForTenantWithAvailability(output, partialID, recPath, signerPath, namedHeads, "garden.named.candidate", &wanted); err == nil {
+		t.Fatal("incorrect acknowledgement accepted")
+	}
+	namedCipher, err := os.ReadFile(filepath.Join(output, namedID+".cms"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	namedData, err := os.ReadFile(filepath.Join(output, namedID+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var namedManifest backup.SignedManifest
+	if err = json.Unmarshal(namedData, &namedManifest); err != nil {
+		t.Fatal(err)
+	}
+	var namedRecovered bytes.Buffer
+	if err = backup.DecryptVerifiedForTenant(context.Background(), bytes.NewReader(namedCipher), namedManifest, recPath, fingerprint, recKey, signer, signerFingerprint, dir, &namedRecovered, "garden.named.candidate"); err != nil || namedRecovered.String() != "synthetic archive" {
+		t.Fatalf("named recovery: %v", err)
 	}
 	if err = verifyUpgradeBackup(output, id, recPath, signerPath, heads); err != nil {
 		t.Fatalf("matching backup: %v", err)

@@ -1,5 +1,4 @@
 // Modified from the Content Ledger source; see docs/provenance/content-ledger.md.
-
 package domain
 
 // Material represents opaque content reference linked to a node

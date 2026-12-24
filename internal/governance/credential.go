@@ -2,8 +2,8 @@ package governance
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"time"
 
@@ -19,7 +19,13 @@ type Credential struct {
 	ID, Subject, Participant, Issuer, Audience string
 	AllowedScopes                              []string
 	ParticipantPublicKey                       string
+	ParticipantKeyAlgorithm                    string
+	ParticipantKeyFingerprint                  string
 	EffectiveFrom, EffectiveUntil              time.Time
+}
+
+func allowedTargetScope(scope, target string) bool {
+	return scope == "ledger.plan" || scope == "ledger.apply" || scope == "ledger.read:"+target || scope == "ledger.audit-identities:"+target || scope == "ledger.stage-material:"+target || (target == "product" && scope == "ledger.observe-product:product") || (target == "organisation" && scope == "ledger.observe-entity:organisation") || (target == "decision" && scope == decisionObservationScope)
 }
 
 // ManageCredential records issuance or revocation under a current, scoped
@@ -49,18 +55,33 @@ func ManageCredential(ctx context.Context, people *store.PostgresStore, tenant, 
 			}
 			seen := map[string]bool{}
 			for _, scope := range credential.AllowedScopes {
-				if seen[scope] || (scope != "ledger.plan" && scope != "ledger.apply" && scope != "ledger.read:"+target && scope != "ledger.audit-identities:"+target && scope != "ledger.stage-material:"+target) {
+				if seen[scope] || !allowedTargetScope(scope, target) {
 					return fmt.Errorf("credential scope outside target")
 				}
 				seen[scope] = true
 			}
 			meta := map[string]interface{}{"kind": "participant-credential", "tenant": tenant, "subject": credential.Subject, "participant": credential.Participant, "issuer": credential.Issuer, "audience": credential.Audience, "target_ledger": target, "allowed_scopes": credential.AllowedScopes, "effective_from": credential.EffectiveFrom.UTC().Format(time.RFC3339Nano), "effective_until": credential.EffectiveUntil.UTC().Format(time.RFC3339Nano), "status": "active", "granting_authority": managerGrant, "recorded_by": actor.Participant}
-			if credential.ParticipantPublicKey != "" {
+			keyFields := 0
+			for _, value := range []string{credential.ParticipantPublicKey, credential.ParticipantKeyAlgorithm, credential.ParticipantKeyFingerprint} {
+				if value != "" {
+					keyFields++
+				}
+			}
+			if keyFields != 0 && keyFields != 3 {
+				return fmt.Errorf("incomplete participant key binding")
+			}
+			if keyFields == 3 {
 				decoded, e := base64.StdEncoding.DecodeString(credential.ParticipantPublicKey)
-				if e != nil || len(decoded) != ed25519.PublicKeySize || base64.StdEncoding.EncodeToString(decoded) != credential.ParticipantPublicKey {
+				if e != nil || base64.StdEncoding.EncodeToString(decoded) != credential.ParticipantPublicKey {
 					return fmt.Errorf("invalid participant public key")
 				}
+				key, e := auth.NormalizeParticipantPublicKey(credential.ParticipantKeyAlgorithm, decoded)
+				if e != nil || key.Fingerprint != credential.ParticipantKeyFingerprint {
+					return fmt.Errorf("invalid participant key binding")
+				}
 				meta["participant_public_key"] = credential.ParticipantPublicKey
+				meta["participant_key_algorithm"] = key.Algorithm
+				meta["participant_key_fingerprint"] = key.Fingerprint
 			}
 			intent = domain.Intent{Kind: domain.IntentCreateNode, Payload: map[string]interface{}{"node_id": credential.ID, "title": "Participant credential", "meta": meta}}
 		} else {
@@ -95,21 +116,33 @@ func ManageCredential(ctx context.Context, people *store.PostgresStore, tenant, 
 	return result, err
 }
 
-// ParticipantPublicKey resolves only a current, fully matching People Ledger
-// binding. Possession of this key authenticates; it does not grant authority.
-func ParticipantPublicKey(ctx context.Context, people *store.PostgresStore, p auth.Principal, target string, at time.Time) (ed25519.PublicKey, error) {
+// ResolveParticipantKey resolves only a current, fully matching People Ledger
+// binding with explicit algorithm and fingerprint metadata. Possession of this
+// key authenticates; it does not grant authority. Legacy key-bearing
+// credentials without algorithm metadata fail closed.
+func ResolveParticipantKey(ctx context.Context, people *store.PostgresStore, p auth.Principal, target string, at time.Time) (auth.ParticipantKey, error) {
 	if err := CheckCredential(ctx, people, p, target, at); err != nil {
-		return nil, err
+		return auth.ParticipantKey{}, err
 	}
 	n, err := node(ctx, people, p.CredentialID)
 	if err != nil {
-		return nil, fmt.Errorf("participant binding unavailable")
+		return auth.ParticipantKey{}, fmt.Errorf("participant binding unavailable")
 	}
-	decoded, err := base64.StdEncoding.DecodeString(field(n.Meta, "participant_public_key"))
-	if err != nil || len(decoded) != ed25519.PublicKeySize {
-		return nil, fmt.Errorf("participant key unavailable")
+	algorithm := field(n.Meta, "participant_key_algorithm")
+	fingerprint := field(n.Meta, "participant_key_fingerprint")
+	encoded := field(n.Meta, "participant_public_key")
+	if algorithm == "" || fingerprint == "" || encoded == "" {
+		return auth.ParticipantKey{}, fmt.Errorf("participant key metadata unavailable")
 	}
-	return ed25519.PublicKey(decoded), nil
+	decoded, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil || base64.StdEncoding.EncodeToString(decoded) != encoded {
+		return auth.ParticipantKey{}, fmt.Errorf("participant key unavailable")
+	}
+	key, err := auth.NormalizeParticipantPublicKey(algorithm, decoded)
+	if err != nil || key.Fingerprint != fingerprint {
+		return auth.ParticipantKey{}, fmt.Errorf("participant key unavailable")
+	}
+	return key, nil
 }
 
 // CheckCredential derives current validity from authoritative People history.
@@ -134,6 +167,9 @@ func checkCredentialSnapshot(ctx context.Context, people *store.PostgresStore, p
 	if field(m, "kind") != "participant-credential" || field(m, "status") != "active" || field(m, "tenant") != p.Tenant || field(m, "target_ledger") != target || field(m, "subject") != p.Subject || field(m, "participant") != p.Participant || field(m, "issuer") != p.Issuer || field(m, "audience") != p.Audience {
 		return fmt.Errorf("credential denied")
 	}
+	if err := requireRecordedParticipantActive(ctx, people, p.Tenant, p.Participant); err != nil {
+		return err
+	}
 	rawScopes, ok := m["allowed_scopes"].([]interface{})
 	if !ok || len(rawScopes) == 0 {
 		return fmt.Errorf("credential scopes unavailable")
@@ -151,10 +187,54 @@ func checkCredentialSnapshot(ctx context.Context, people *store.PostgresStore, p
 			return fmt.Errorf("credential scope denied")
 		}
 	}
+	if algorithm := field(m, "participant_key_algorithm"); algorithm != "" || field(m, "participant_key_fingerprint") != "" || field(m, "participant_public_key") != "" {
+		keyAlgorithm := field(m, "participant_key_algorithm")
+		keyFingerprint := field(m, "participant_key_fingerprint")
+		encoded := field(m, "participant_public_key")
+		decoded, err := base64.StdEncoding.DecodeString(encoded)
+		if err != nil || base64.StdEncoding.EncodeToString(decoded) != encoded {
+			return fmt.Errorf("participant key metadata unavailable")
+		}
+		key, err := auth.NormalizeParticipantPublicKey(keyAlgorithm, decoded)
+		if err != nil || key.Fingerprint != keyFingerprint {
+			return fmt.Errorf("participant key metadata unavailable")
+		}
+		if (p.KeyAlgorithm != "" || p.KeyFingerprint != "") && (p.KeyAlgorithm != key.Algorithm || p.KeyFingerprint != key.Fingerprint) {
+			return fmt.Errorf("participant key metadata mismatch")
+		}
+	}
 	from, e1 := time.Parse(time.RFC3339Nano, field(m, "effective_from"))
 	until, e2 := time.Parse(time.RFC3339Nano, field(m, "effective_until"))
 	if e1 != nil || e2 != nil || at.Before(from) || !at.Before(until) || p.IssuedAt > at.Unix() || p.ExpiresAt <= at.Unix() || p.ExpiresAt <= p.IssuedAt || p.IssuedAt < from.Unix() || p.ExpiresAt > until.Unix() {
 		return fmt.Errorf("credential expired or outside binding")
+	}
+	return nil
+}
+
+// requireRecordedParticipantActive makes participant-node revocation effective
+// for legacy participant credentials. Historical synthetic credentials without
+// a participant node retain their previous verification behaviour; if a node
+// exists it must be the matching active participant or the matching People
+// genesis owner.
+func requireRecordedParticipantActive(ctx context.Context, people *store.PostgresStore, tenant, participant string) error {
+	n, err := node(ctx, people, participant)
+	if errors.Is(err, store.ErrEntityNotVisible) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("participant authority unavailable")
+	}
+	switch field(n.Meta, "kind") {
+	case "participant":
+		if field(n.Meta, "tenant") != tenant || field(n.Meta, "status") != "active" {
+			return fmt.Errorf("participant denied")
+		}
+	case "genesis-owner":
+		if field(n.Meta, "tenant_id") != tenant || field(n.Meta, "ledger_id") != "people" || (field(n.Meta, "status") != "" && field(n.Meta, "status") != "active") {
+			return fmt.Errorf("participant denied")
+		}
+	default:
+		return fmt.Errorf("participant denied")
 	}
 	return nil
 }

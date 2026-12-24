@@ -27,9 +27,10 @@ type ApprovalRequest struct {
 // ApprovalAdmin records only an approval fact. It never executes a plan or
 // asserts that an effect or outcome occurred.
 type ApprovalAdmin struct {
-	Verifier auth.Verifier
-	Tenant   string
-	Approve  func(context.Context, ApprovalRequest) (*domain.Operation, error)
+	Verifier          auth.Verifier
+	Tenant            string
+	Approve           func(context.Context, ApprovalRequest) (*domain.Operation, error)
+	AllowOrganisation bool
 }
 
 func (s ApprovalAdmin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -66,7 +67,7 @@ func (s ApprovalAdmin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var extra interface{}
-	if d.Decode(&extra) != io.EOF || request.TargetLedger != "product" || request.ApprovalGrant == "" || request.DecisionID == "" || request.PlanID == "" || request.PlanHash == "" || request.Executor == "" || request.ExecutionGrant == "" {
+	if d.Decode(&extra) != io.EOF || !allowedAdministrationTarget(request.TargetLedger, s.AllowOrganisation) || request.ApprovalGrant == "" || request.DecisionID == "" || request.PlanID == "" || request.PlanHash == "" || request.Executor == "" || request.ExecutionGrant == "" {
 		http.Error(w, "invalid request", http.StatusBadRequest)
 		return
 	}

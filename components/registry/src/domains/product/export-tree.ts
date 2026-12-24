@@ -17,12 +17,19 @@ type TreeNode = { id: string; type: string; name: string; metadata: Record<strin
 export async function exportProductTree(registry: DomainLedgerRegistry, context: LedgerOperationContext, productId: string, atPosition?: number, organisationDiscovery?: { authority: string; purpose: string }): Promise<{ position: number; snapshot: Snapshot; versionReferences: Array<{ id: string; type: string; title: string; data: Record<string, unknown>; nodeMetadata: Record<string, unknown>; relationshipId: string; relationshipMetadata: Record<string, unknown> }>; recordedSelections: Array<{ id: string; type: string; target: string; metadata: Record<string, unknown> }> }> {
   if (atPosition !== undefined && (!Number.isSafeInteger(atPosition) || atPosition < 0)) throw new Error('Invalid recorded position');
   const query = async (input: Record<string, string>) => {
-    const result = await registry.route('product', 'read', input, context);
-    if (!result.ok) throw new LedgerOperationError(result.error.code, 'Product source unavailable or restricted', result.error.ledgerId, result.error.retryable);
+    let result = await registry.route('product', 'read', input, context);
+    // Exports make many read-only requests. A single transient transport
+    // failure should not discard the whole export; never retry a denial or a
+    // conflict, and keep the same recorded-position selector on retry.
+    if (!result.ok && result.error.code === 'unavailable' && result.error.retryable) {
+      result = await registry.route('product', 'read', input, context);
+    }
+    if (!result.ok) throw new LedgerOperationError(result.error.code, `Product source: ${result.error.code}`, result.error.ledgerId, result.error.retryable);
     return result.value;
   };
   const root = nodeView.parse(await query({ id: productId, ...(atPosition === undefined ? {} : { position: String(atPosition) }) }));
   const position = root.position;
+  if (atPosition !== undefined && position !== atPosition) throw new Error('Product source position mismatch');
   const check = (view: { authority: { tenant: string; ledger: string }; position: number }) => {
     if (view.authority.tenant !== context.tenantId || view.authority.ledger !== 'product' || view.position !== position) throw new Error('Product source identity or position mismatch');
   };

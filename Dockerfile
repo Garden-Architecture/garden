@@ -1,5 +1,5 @@
 # Multi-platform image indexes are pinned; update them through reviewed changes.
-FROM golang:1.25-bookworm@sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d861346b9c6f8b36437 AS go-build
+FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS go-build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -47,7 +47,7 @@ ENTRYPOINT ["node", "/app/dist/domains/product/cli.js"]
 # This developer fixture runs the real synthetic demo, including its Go build
 # and TypeScript tests. It contains no actual Garden context or credentials.
 FROM node:25-bookworm@sha256:78839ac448c23517f8eab2e8f7943d9b4f73979eb7f8bed2c73dbf72ff869e7b AS synthetic-demo
-COPY --from=golang:1.25-bookworm@sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d861346b9c6f8b36437 /usr/local/go /usr/local/go
+COPY --from=golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e /usr/local/go /usr/local/go
 ENV PATH="/usr/local/go/bin:${PATH}"
 WORKDIR /src
 COPY go.mod go.sum ./

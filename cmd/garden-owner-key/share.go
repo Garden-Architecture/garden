@@ -77,7 +77,7 @@ func grantMacRead(path, recipient string) error {
 // shareRecoveryBinding exposes only non-secret participant binding metadata to
 // the named local participant; it never copies owner or participant keys.
 func shareRecoveryBinding(ownerDir, sharedDir, recipient, bindingName string, grantACL func(string, string) error) (string, error) {
-	if !accountName.MatchString(recipient) || recipient == "garden-owner" || recipient == "garden-service" || recipient == "root" || grantACL == nil || !(bindingName == "synthetic-source-binding.json" || bindingName == "architecture-binding.json" || regexp.MustCompile(`^synthetic-recovery-binding-[0-9a-f]{24}\.json$`).MatchString(bindingName)) {
+	if !accountName.MatchString(recipient) || recipient == "garden-owner" || recipient == "garden-service" || recipient == "root" || grantACL == nil || !(bindingName == "synthetic-source-binding.json" || bindingName == "architecture-binding.json" || regexp.MustCompile(`^architecture-binding-[0-9a-f]{24}\.json$`).MatchString(bindingName) || regexp.MustCompile(`^organisation-binding-[0-9a-f]{24}\.json$`).MatchString(bindingName) || regexp.MustCompile(`^synthetic-recovery-binding-[0-9a-f]{24}\.json$`).MatchString(bindingName)) {
 		return "", fmt.Errorf("invalid binding recipient")
 	}
 	info, err := os.Lstat(sharedDir)

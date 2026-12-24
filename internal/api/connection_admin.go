@@ -16,9 +16,10 @@ import (
 // ConnectionAdmin records connection lifecycle facts using the protected
 // manager identity. It does not issue credentials or execution authority.
 type ConnectionAdmin struct {
-	Verifier auth.Verifier
-	Tenant   string
-	Manage   func(context.Context, string, string, governance.Connection) (*domain.Operation, error)
+	Verifier      auth.Verifier
+	Tenant        string
+	Manage        func(context.Context, string, string, governance.Connection) (*domain.Operation, error)
+	AllowDecision bool
 }
 
 type connectionAdminRequest struct {
@@ -69,7 +70,7 @@ func (s ConnectionAdmin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var extra interface{}
-	if dec.Decode(&extra) != io.EOF || req.ManagerGrant == "" || (req.Action != "issue" && req.Action != "revoke") || req.Connection.ID == "" || req.Connection.TargetLedger == "" {
+	if dec.Decode(&extra) != io.EOF || req.ManagerGrant == "" || (req.Action != "issue" && req.Action != "revoke") || req.Connection.ID == "" || req.Connection.TargetLedger == "" || (req.Connection.TargetLedger == "decision" && !s.AllowDecision) {
 		http.Error(w, "invalid request", http.StatusBadRequest)
 		return
 	}

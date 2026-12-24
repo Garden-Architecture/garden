@@ -62,7 +62,7 @@ describe.skipIf(!enabled)('Product Tree historical export against PostgreSQL', (
     expect(importedEvidence!.payload).not.toHaveProperty('media_type');
     if (process.env.GA_ROUNDTRIP_INTENTS_PATH) await writeFile(process.env.GA_ROUNDTRIP_INTENTS_PATH, JSON.stringify(roundTrip));
 
-    await expect(exportProductTree(makeRegistry(process.env.GA_PRODUCT_DENIED!), context, 'product:p')).rejects.toThrow('unavailable or restricted');
-    await expect(exportProductTree(registry, context, 'product:p', latest.position + 100)).rejects.toThrow('unavailable or restricted');
+    await expect(exportProductTree(makeRegistry(process.env.GA_PRODUCT_DENIED!), context, 'product:p')).rejects.toThrow('restricted');
+    await expect(exportProductTree(registry, context, 'product:p', latest.position + 100)).rejects.toThrow('unavailable');
   });
 });

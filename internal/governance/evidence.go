@@ -78,5 +78,5 @@ func RecordEvidenceReference(ctx context.Context, people, decisions, content *st
 		}
 		return nil
 	}
-	return appendIntent(ctx, decisions, actor.Participant, intent, guard)
+	return appendDecisionIntent(ctx, decisions, tenant, actor.Participant, intent, guard)
 }

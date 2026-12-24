@@ -72,10 +72,18 @@ func TestGovernedExternalIdentityBindingsFailClosed(t *testing.T) {
 	}
 	// A forged participant in a mutable projection cannot change the Garden
 	// identity derived from immutable binding history, including at the Gate.
-	if _, err = people.DB().ExecContext(ctx, `UPDATE nodes SET meta_json=jsonb_set(meta_json,'{participant}',to_jsonb('person:attacker'::text)) WHERE node_id=$1`, first.ID); err != nil { t.Fatal(err) }
-	if _, err = governance.ResolveIdentityBinding(ctx,people,tenant,first.Issuer,first.Subject,target,now); !errors.Is(err,auth.ErrAuthenticationUnavailable) { t.Fatalf("corrupted identity projection accepted: %v",err) }
-	if err = governance.CheckCredential(ctx,people,principal,target,now); err == nil { t.Fatal("corrupted identity projection passed effect-boundary recheck") }
-	if err = people.RebuildGraphProjections(ctx); err != nil { t.Fatal(err) }
+	if _, err = people.DB().ExecContext(ctx, `UPDATE nodes SET meta_json=jsonb_set(meta_json,'{participant}',to_jsonb('person:attacker'::text)) WHERE node_id=$1`, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = governance.ResolveIdentityBinding(ctx, people, tenant, first.Issuer, first.Subject, target, now); !errors.Is(err, auth.ErrAuthenticationUnavailable) {
+		t.Fatalf("corrupted identity projection accepted: %v", err)
+	}
+	if err = governance.CheckCredential(ctx, people, principal, target, now); err == nil {
+		t.Fatal("corrupted identity projection passed effect-boundary recheck")
+	}
+	if err = people.RebuildGraphProjections(ctx); err != nil {
+		t.Fatal(err)
+	}
 	overScoped := principal
 	overScoped.Scopes = append(append([]string{}, principal.Scopes...), "people.grant")
 	if err = governance.CheckCredential(ctx, people, overScoped, target, now); err == nil {
@@ -204,6 +212,14 @@ func TestExternalIdentityBindingAmbiguityFailsClosed(t *testing.T) {
 }
 
 func TestOIDCIdentityReachesGateWithoutTokenAuthority(t *testing.T) {
+	testOIDCIdentityReachesGateWithoutTokenAuthority(t, false)
+}
+
+func TestMLDSAIdentityReachesGateWithoutTokenAuthority(t *testing.T) {
+	testOIDCIdentityReachesGateWithoutTokenAuthority(t, true)
+}
+
+func testOIDCIdentityReachesGateWithoutTokenAuthority(t *testing.T, postQuantum bool) {
 	_, peopleDSN := database(t)
 	_, decisionsDSN := database(t)
 	_, targetDSN := database(t)
@@ -224,18 +240,39 @@ func TestOIDCIdentityReachesGateWithoutTokenAuthority(t *testing.T) {
 	seedIdentityParticipant(t, people, verified, owner.Participant, tenant, "person:garden")
 	manager := seedManagerGrant(t, people, verified, owner.Participant, tenant, ledgerID, now)
 
-	issuer, signingKey := identityOIDCProvider(t)
+	var issuer string
+	var token string
+	if postQuantum {
+		issuer, token = identityMLDSAProviderAndToken(t, now)
+	} else {
+		var signingKey *rsa.PrivateKey
+		issuer, signingKey = identityOIDCProvider(t)
+		token = identityOIDCToken(t, signingKey, issuer, "garden-api", "external-subject", now, "ledger.plan ledger.apply people.grant", "person:attacker", "attacker")
+	}
 	binding := governance.IdentityBinding{ID: "binding:oidc-live", Issuer: issuer, Subject: "external-subject", Participant: "person:garden", AllowedScopes: []string{"ledger.plan", "ledger.apply", "ledger.read:target"}, EffectiveFrom: now.Add(-time.Minute), EffectiveUntil: now.Add(10 * time.Minute)}
 	if _, err := governance.ManageIdentityBinding(verified, people, tenant, manager, ledgerID, "issue", binding, func() time.Time { return now }); err != nil {
 		t.Fatal(err)
 	}
-	authenticator, err := auth.NewOIDCAccessTokenAuthenticator(ctx, issuer, "garden-api", func(ctx context.Context, tokenIssuer, subject string, at time.Time) (auth.ExternalIdentity, error) {
+	resolve := func(ctx context.Context, tokenIssuer, subject string, at time.Time) (auth.ExternalIdentity, error) {
 		return governance.ResolveIdentityBinding(ctx, people, tenant, tokenIssuer, subject, ledgerID, at)
-	}, func() time.Time { return now })
+	}
+	var authenticator *auth.OIDCAccessTokenAuthenticator
+	var err error
+	policyID := "policy:synthetic-v1"
+	if postQuantum {
+		policy := auth.AlgorithmPolicy{Version: policyID, EffectiveFrom: now.Add(-time.Hour), EffectiveUntil: now.Add(time.Hour), TokenAlgorithms: []string{"ML-DSA-65"}}
+		if _, err := governance.ManageAuthenticationPolicy(verified, people, tenant, manager, ledgerID, "issue", policy.Version, issuer, policy, func() time.Time { return now }); err != nil {
+			t.Fatal(err)
+		}
+		authenticator, err = auth.NewPolicyOIDCAccessTokenAuthenticator(ctx, issuer, "garden-api", resolve, func(c context.Context, iss string, at time.Time) (auth.AlgorithmPolicy, error) {
+			return governance.ResolveAuthenticationPolicy(c, people, tenant, ledgerID, iss, policyID, at)
+		}, func() time.Time { return now })
+	} else {
+		authenticator, err = auth.NewOIDCAccessTokenAuthenticator(ctx, issuer, "garden-api", resolve, func() time.Time { return now })
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	token := identityOIDCToken(t, signingKey, issuer, "garden-api", "external-subject", now, "ledger.plan ledger.apply people.grant", "person:attacker", "attacker")
 	request := httptest.NewRequest(http.MethodPost, "https://garden.example/v1/ledgers/target/plan", nil)
 	request.Header.Set("Authorization", "Bearer "+token)
 	authenticated, err := authenticator.AuthenticateRequest(request, "ledger.apply")
@@ -254,7 +291,20 @@ func TestOIDCIdentityReachesGateWithoutTokenAuthority(t *testing.T) {
 
 	sources := gardengate.LedgerSources{People: people, Decisions: decisions, TargetLedger: ledgerID, Now: func() time.Time { return now }}
 	gate := gardengate.PrincipalGate{Tenant: tenant, Gate: gardengate.Gate{Approvals: sources, Authority: sources, Now: func() time.Time { return now }}, CheckCredential: func(ctx context.Context, p auth.Principal, at time.Time) error {
-		return governance.CheckCredential(ctx, people, p, ledgerID, at)
+		if err := governance.CheckCredential(ctx, people, p, ledgerID, at); err != nil {
+			return err
+		}
+		if postQuantum {
+			if p.AuthPolicy != policyID {
+				return fmt.Errorf("policy missing")
+			}
+			policy, err := governance.ResolveAuthenticationPolicy(ctx, people, tenant, ledgerID, issuer, p.AuthPolicy, at)
+			if err != nil {
+				return err
+			}
+			return policy.CheckTokenAlgorithm(p.AuthAlgorithm, at)
+		}
+		return nil
 	}}
 	svc := kernel.NewService(targetLedger, planner.NewPlanner(targetLedger, planner.NewExpander(), planner.NewHasher()), policy.NewEngine(), gate.Authorize)
 	server := httptest.NewServer(api.Server{Verifier: authenticator, Ledgers: map[string]api.Ledger{ledgerID: {Service: svc, Store: targetLedger, Tenant: tenant}}})
@@ -329,6 +379,31 @@ func TestOIDCIdentityReachesGateWithoutTokenAuthority(t *testing.T) {
 	}
 	if _, err = governance.Approve(verified, people, decisions, tenant, approve.ID, ledgerID, "approval:stale-oidc", stalePlan.ID, stalePlan.Hash, binding.Participant, execute.ID, now.Add(2*time.Minute), func() time.Time { return now }); err != nil {
 		t.Fatal(err)
+	}
+	if postQuantum {
+		before, err := targetLedger.ResolveAsOf(ctx, domain.AsOf{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = governance.ManageAuthenticationPolicy(verified, people, tenant, manager, ledgerID, "revoke", policyID, issuer, auth.AlgorithmPolicy{}, func() time.Time { return now }); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = svc.Apply(staleContext, kernel.ApplyRequest{ActorID: binding.Participant, PlanID: stalePlan.ID, PlanHash: stalePlan.Hash, ResolutionID: "approval:stale-oidc"}); err == nil {
+			t.Fatal("revoked policy permitted a previously authenticated effect")
+		}
+		after, err := targetLedger.ResolveAsOf(ctx, domain.AsOf{})
+		if err != nil || before != after {
+			t.Fatalf("revoked policy changed target history: %d -> %d (%v)", before, after, err)
+		}
+		policyID = "policy:synthetic-v2"
+		replacement := auth.AlgorithmPolicy{Version: policyID, EffectiveFrom: now.Add(-time.Minute), EffectiveUntil: now.Add(time.Hour), TokenAlgorithms: []string{"ML-DSA-65"}}
+		if _, err = governance.ManageAuthenticationPolicy(verified, people, tenant, manager, ledgerID, "issue", policyID, issuer, replacement, func() time.Time { return now }); err != nil {
+			t.Fatal(err)
+		}
+		staleContext, err = authenticator.AuthenticateRequest(request, "ledger.apply")
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err = governance.ManageIdentityBinding(verified, people, tenant, manager, ledgerID, "revoke", binding, func() time.Time { return now }); err != nil {
 		t.Fatal(err)

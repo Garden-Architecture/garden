@@ -12,22 +12,34 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strings"
 	"time"
+
+	"garden.local/architecture/internal/localgarden"
 )
 
 type LedgerHead struct {
 	Ledger   string `json:"ledger"`
 	Position int64  `json:"position"`
 }
+
+// MaterialAvailability records unavailable local bytes at capture. References
+// remain in Ledger history; a positive Missing count means an incomplete backup.
+type MaterialAvailability struct {
+	LocalReferences int `json:"local_references"`
+	Available       int `json:"available"`
+	Missing         int `json:"missing"`
+}
 type Manifest struct {
-	Version         string       `json:"version"`
-	Tenant          string       `json:"tenant"`
-	CapturedAt      time.Time    `json:"captured_at"`
-	RecipientSHA256 string       `json:"recipient_sha256"`
-	SignerSHA256    string       `json:"signer_sha256"`
-	CipherSHA256    string       `json:"cipher_sha256"`
-	CipherBytes     int64        `json:"cipher_bytes"`
-	Heads           []LedgerHead `json:"heads"`
+	Version              string                `json:"version"`
+	Tenant               string                `json:"tenant"`
+	CapturedAt           time.Time             `json:"captured_at"`
+	RecipientSHA256      string                `json:"recipient_sha256"`
+	SignerSHA256         string                `json:"signer_sha256"`
+	CipherSHA256         string                `json:"cipher_sha256"`
+	CipherBytes          int64                 `json:"cipher_bytes"`
+	Heads                []LedgerHead          `json:"heads"`
+	MaterialAvailability *MaterialAvailability `json:"material_availability,omitempty"`
 }
 type SignedManifest struct {
 	Manifest  Manifest `json:"manifest"`
@@ -44,12 +56,15 @@ func cipherDigest(source io.Reader) (string, int64, error) {
 	return hex.EncodeToString(h.Sum(nil)), n, err
 }
 func validHeads(heads []LedgerHead) bool {
-	if len(heads) != 3 {
+	if len(heads) != 3 && len(heads) != 4 {
 		return false
 	}
-	names := []string{heads[0].Ledger, heads[1].Ledger, heads[2].Ledger}
+	names := make([]string, 0, len(heads))
+	for _, head := range heads {
+		names = append(names, head.Ledger)
+	}
 	sort.Strings(names)
-	if names[0] != "decision" || names[1] != "people" || names[2] != "product" {
+	if names[0] != "decision" || (len(names) == 3 && (names[1] != "people" || names[2] != "product")) || (len(names) == 4 && (names[1] != "organisation" || names[2] != "people" || names[3] != "product")) {
 		return false
 	}
 	for _, h := range heads {
@@ -67,8 +82,22 @@ func signedBytes(m Manifest) ([]byte, error) {
 	domain := "garden.synthetic.backup.manifest.v1\n"
 	if m.Tenant == "garden.architecture" {
 		domain = "garden.architecture.backup.manifest.v1\n"
+	} else if strings.HasPrefix(m.Tenant, "garden.named.") {
+		domain = "garden.named.backup.manifest.v1\n"
 	}
 	return append([]byte(domain), b...), nil
+}
+
+func validTenant(tenant string) bool {
+	if tenant == "garden.synthetic" || tenant == "garden.architecture" {
+		return true
+	}
+	name, ok := strings.CutPrefix(tenant, "garden.named.")
+	if !ok {
+		return false
+	}
+	p, err := localgarden.Named(name)
+	return err == nil && p.Tenant == tenant
 }
 
 // Sign binds ciphertext and the declared capture metadata. It does not prove
@@ -78,8 +107,16 @@ func Sign(ciphertext io.Reader, recipient, signer *x509.Certificate, private ed2
 }
 
 func SignForTenant(ciphertext io.Reader, recipient, signer *x509.Certificate, private ed25519.PrivateKey, captured time.Time, heads []LedgerHead, tenant string) (SignedManifest, error) {
+	return SignForTenantWithAvailability(ciphertext, recipient, signer, private, captured, heads, tenant, nil)
+}
+
+func validMaterialAvailability(v *MaterialAvailability) bool {
+	return v == nil || (v.LocalReferences >= 0 && v.Available >= 0 && v.Missing >= 0 && v.Available+v.Missing == v.LocalReferences)
+}
+
+func SignForTenantWithAvailability(ciphertext io.Reader, recipient, signer *x509.Certificate, private ed25519.PrivateKey, captured time.Time, heads []LedgerHead, tenant string, availability *MaterialAvailability) (SignedManifest, error) {
 	var out SignedManifest
-	if (tenant != "garden.synthetic" && tenant != "garden.architecture") || ciphertext == nil || recipient == nil || signer == nil || len(private) != ed25519.PrivateKeySize || captured.IsZero() || !validHeads(heads) {
+	if !validTenant(tenant) || ciphertext == nil || recipient == nil || signer == nil || len(private) != ed25519.PrivateKeySize || captured.IsZero() || !validHeads(heads) || !validMaterialAvailability(availability) {
 		return out, fmt.Errorf("invalid backup manifest inputs")
 	}
 	if captured.Before(recipient.NotBefore) || !captured.Before(recipient.NotAfter) || captured.Before(signer.NotBefore) || !captured.Before(signer.NotAfter) {
@@ -93,7 +130,7 @@ func SignForTenant(ciphertext io.Reader, recipient, signer *x509.Certificate, pr
 	if err != nil || n <= 0 || n > 1<<34 {
 		return out, fmt.Errorf("ciphertext unavailable")
 	}
-	out.Manifest = Manifest{Version: "1", Tenant: tenant, CapturedAt: captured.UTC(), RecipientSHA256: certificateDigest(recipient), SignerSHA256: certificateDigest(signer), CipherSHA256: digest, CipherBytes: n, Heads: append([]LedgerHead(nil), heads...)}
+	out.Manifest = Manifest{Version: "1", Tenant: tenant, CapturedAt: captured.UTC(), RecipientSHA256: certificateDigest(recipient), SignerSHA256: certificateDigest(signer), CipherSHA256: digest, CipherBytes: n, Heads: append([]LedgerHead(nil), heads...), MaterialAvailability: availability}
 	data, err := signedBytes(out.Manifest)
 	if err != nil {
 		return SignedManifest{}, err
@@ -110,7 +147,7 @@ func verifyManifest(signed SignedManifest, recipient, signer *x509.Certificate, 
 
 func verifyManifestForTenant(signed SignedManifest, recipient, signer *x509.Certificate, expectedSigner, tenant string) error {
 	m := signed.Manifest
-	if recipient == nil || signer == nil || expectedSigner == "" || m.Version != "1" || (tenant != "garden.synthetic" && tenant != "garden.architecture") || m.Tenant != tenant || m.CapturedAt.IsZero() || !validHeads(m.Heads) || m.RecipientSHA256 != certificateDigest(recipient) || m.SignerSHA256 != certificateDigest(signer) || m.SignerSHA256 != expectedSigner || m.CipherBytes <= 0 || m.CipherBytes > 1<<34 {
+	if recipient == nil || signer == nil || expectedSigner == "" || m.Version != "1" || !validTenant(tenant) || m.Tenant != tenant || m.CapturedAt.IsZero() || !validHeads(m.Heads) || !validMaterialAvailability(m.MaterialAvailability) || m.RecipientSHA256 != certificateDigest(recipient) || m.SignerSHA256 != certificateDigest(signer) || m.SignerSHA256 != expectedSigner || m.CipherBytes <= 0 || m.CipherBytes > 1<<34 {
 		return fmt.Errorf("backup manifest denied")
 	}
 	pub, ok := signer.PublicKey.(ed25519.PublicKey)

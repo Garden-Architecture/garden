@@ -4,7 +4,7 @@
 
 Developer Preview verification exercises a participant-local Work Item description draft and an authenticated position precondition inside the Kernel planning transaction. The disposable Garden also demonstrates a stewardship finding before exact approval from a principal distinct from the executor, an applied relationship through Gate and Kernel, a matching receipt, and historical re-evaluation after Ledger restart. These checks cover selected Appendix C behaviours. Organisation intent, Application, external inventory mapping, stale Decision evidence, and full Appendix C acceptance remain open.
 
-The published Kernel/Ledger and Product Tree standards are pinned in the locally ignored context references. No conformance is claimed. The local `context/evidence/requirement-candidates.json` is a mechanical scan of normative terms, not a complete clause matrix: it can combine clauses or miss requirements expressed without keywords. Its line-based identifiers are temporary discovery references. Each clause still needs a stable requirements ID, interpretation, target responsibility, test and evidence.
+The published Kernel/Ledger and Product Tree standards are external references; this source snapshot does not embed them. No conformance is claimed. Mechanical scans of normative terms are discovery aids only, not a complete clause matrix: they can combine clauses or miss requirements expressed without keywords. Each clause still needs a stable requirements ID, interpretation, target responsibility, test and evidence.
 
 | Published Kernel standard section | Current evidence | Remaining work |
 |---|---|---|

@@ -31,4 +31,19 @@ func TestFoundationProfilesIsolateTargets(t *testing.T) {
 	if _, _, err = foundationProfile("other"); err == nil {
 		t.Fatal("unknown profile accepted")
 	}
+	named, tenant, err := foundationProfile("named:candidate")
+	if err != nil || named != "garden_named_candidate" || tenant != "garden.named.candidate" {
+		t.Fatal("named profile invalid")
+	}
+	candidate := "postgres://garden_foundation_writer:fixture@127.0.0.1:5432/garden_named_candidate?search_path=garden_people"
+	if !safeProfileDSN(candidate, "garden_people", named) || safeProfileDSN(target, "garden_people", named) || safeProfileDSN(candidate, "garden_people", actual) {
+		t.Fatal("named and existing profiles must not accept each other's databases")
+	}
+	org := "postgres://garden_foundation_writer:fixture@127.0.0.1:5432/garden_named_candidate?search_path=garden_organisation"
+	if !safeProfileDSN(org, "garden_organisation", named) || safeProfileDSN(candidate, "garden_organisation", named) || safeProfileDSN(org, "garden_product", named) || safeProfileDSN(org, "garden_organisation", actual) {
+		t.Fatal("Organisation foundation must target only its named schema")
+	}
+	if _, _, err = foundationProfile("named:../architecture"); err == nil {
+		t.Fatal("unsafe named profile accepted")
+	}
 }

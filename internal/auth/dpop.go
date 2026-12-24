@@ -6,6 +6,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/hmac"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -166,15 +167,50 @@ func VerifyDPoPTokenRequest(ctx context.Context, r *http.Request, replay DPoPRep
 	if err != nil {
 		return "", err
 	}
-	return v.verify(ctx, r, "", "", now, true)
+	return v.verify(ctx, r, "", "", now, true, nil)
 }
 
 func (v *dpopProofVerifier) Verify(ctx context.Context, r *http.Request, accessToken, confirmedJKT string, now time.Time) error {
-	_, err := v.verify(ctx, r, accessToken, confirmedJKT, now, false)
+	_, err := v.verify(ctx, r, accessToken, confirmedJKT, now, false, nil)
 	return err
 }
 
-func (v *dpopProofVerifier) verify(ctx context.Context, r *http.Request, accessToken, confirmedJKT string, now time.Time, tokenEndpoint bool) (string, error) {
+func (v *dpopProofVerifier) VerifyPolicy(ctx context.Context, r *http.Request, accessToken, confirmedJKT string, now time.Time, policy AlgorithmPolicy) (string, error) {
+	if len(policy.ProofAlgorithms) == 0 {
+		return "", errors.New("DPoP algorithm policy required")
+	}
+	allowed := make([]jose.SignatureAlgorithm, 0, len(policy.ProofAlgorithms))
+	for _, algorithm := range policy.ProofAlgorithms {
+		if policy.CheckProofAlgorithm(algorithm, now) != nil {
+			return "", errors.New("invalid DPoP algorithm policy")
+		}
+		switch algorithm {
+		case "ES256":
+			allowed = append(allowed, jose.ES256)
+		case "ML-DSA-65":
+			allowed = append(allowed, jose.MLDSA65)
+		default:
+			return "", errors.New("unsupported DPoP algorithm")
+		}
+	}
+	if _, err := v.verify(ctx, r, accessToken, confirmedJKT, now, false, allowed); err != nil {
+		return "", err
+	}
+	parts := strings.Split(r.Header.Get("DPoP"), ".")
+	if len(parts) != 3 {
+		return "", errors.New("invalid DPoP proof")
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(parts[0])
+	var header struct {
+		Algorithm string `json:"alg"`
+	}
+	if err != nil || json.Unmarshal(raw, &header) != nil || policy.CheckProofAlgorithm(header.Algorithm, now) != nil {
+		return "", errors.New("DPoP policy denied")
+	}
+	return header.Algorithm, nil
+}
+
+func (v *dpopProofVerifier) verify(ctx context.Context, r *http.Request, accessToken, confirmedJKT string, now time.Time, tokenEndpoint bool, allowed []jose.SignatureAlgorithm) (string, error) {
 	if v == nil || v.replay == nil || r == nil || now.IsZero() || (!tokenEndpoint && (accessToken == "" || confirmedJKT == "")) {
 		return "", errors.New("DPoP verification unavailable")
 	}
@@ -185,12 +221,15 @@ func (v *dpopProofVerifier) verify(ctx context.Context, r *http.Request, accessT
 	if len(values) != 1 || values[0] == "" || len(values[0]) > maxDPoPProofSize || strings.ContainsAny(values[0], " \t\r\n") {
 		return "", errors.New("invalid DPoP proof")
 	}
-	proof, err := jose.ParseSignedCompact(values[0], []jose.SignatureAlgorithm{
-		jose.ES256, jose.ES384, jose.ES512,
-		jose.PS256, jose.PS384, jose.PS512,
-		jose.RS256, jose.RS384, jose.RS512,
-		jose.EdDSA,
-	})
+	if allowed == nil {
+		allowed = []jose.SignatureAlgorithm{
+			jose.ES256, jose.ES384, jose.ES512,
+			jose.PS256, jose.PS384, jose.PS512,
+			jose.RS256, jose.RS384, jose.RS512,
+			jose.EdDSA,
+		}
+	}
+	proof, err := jose.ParseSignedCompact(values[0], allowed)
 	if err != nil || len(proof.Signatures) != 1 {
 		return "", errors.New("invalid DPoP proof")
 	}
@@ -281,6 +320,8 @@ func validDPoPJWK(key *jose.JSONWebKey) bool {
 		return public.Curve != nil && public.X != nil && public.Y != nil && public.Curve.IsOnCurve(public.X, public.Y)
 	case ed25519.PublicKey:
 		return len(public) == ed25519.PublicKeySize
+	case *mldsa.PublicKey:
+		return public != nil && public.Parameters() == mldsa.MLDSA65()
 	default:
 		return false
 	}

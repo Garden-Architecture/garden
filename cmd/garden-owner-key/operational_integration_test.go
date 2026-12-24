@@ -121,8 +121,12 @@ func TestSyntheticOwnerAndSoftwareOnboardingWithLostResponses(t *testing.T) {
 	challenges := auth.NewChallenges(clock)
 	verifier.ParticipantChallenges = challenges
 	verifier.CheckCredential = credentialCheck
-	verifier.ParticipantKey = func(ctx context.Context, p auth.Principal, at time.Time) (ed25519.PublicKey, error) {
-		return governance.ParticipantPublicKey(ctx, people, p, "product", at)
+	participantPolicy := auth.AlgorithmPolicy{Version: "policy:synthetic-participant", EffectiveFrom: now.Add(-time.Hour), EffectiveUntil: now.Add(24 * time.Hour), ParticipantAlgorithms: []string{auth.ParticipantAlgorithmEd25519}}
+	verifier.ParticipantPolicy = func(context.Context, auth.Principal, time.Time) (auth.AlgorithmPolicy, error) {
+		return participantPolicy, nil
+	}
+	verifier.ParticipantKey = func(ctx context.Context, p auth.Principal, at time.Time) (auth.ParticipantKey, error) {
+		return governance.ResolveParticipantKey(ctx, people, p, "product", at)
 	}
 	sources := gardengate.LedgerSources{People: people, Decisions: decisions, TargetLedger: "product", Now: clock}
 	gate := gardengate.PrincipalGate{Tenant: founder.Tenant, Gate: gardengate.Gate{Approvals: sources, Authority: sources, Now: clock}, Standing: productledger.StandingAuthorizer(people, product, clock), CheckCredential: credentialCheck}
@@ -339,6 +343,10 @@ func TestSyntheticOwnerAndSoftwareOnboardingWithLostResponses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	normalizedParticipantKey, err := auth.NormalizeParticipantPublicKey(auth.ParticipantAlgorithmEd25519, participantPublic)
+	if err != nil {
+		t.Fatal(err)
+	}
 	keyGrant, bindingName, err := setupRecoveryKeyParticipant(context.Background(), dir, server.URL, cert, "fixture-recovery-pin", "recovery-999999999999999999999999", base64.StdEncoding.EncodeToString(participantPublic), 7, private, clock())
 	if err != nil {
 		t.Fatalf("owner key enrollment: %v", err)
@@ -354,7 +362,7 @@ func TestSyntheticOwnerAndSoftwareOnboardingWithLostResponses(t *testing.T) {
 	if json.Unmarshal(bindingData, &binding) != nil || binding.CredentialID == "" || binding.EffectiveUntil <= clock().Unix() {
 		t.Fatal("key binding unavailable")
 	}
-	keyPrincipal := auth.Principal{CredentialID: binding.CredentialID, Subject: "software:local-participant", Participant: "software:synthetic-participant", Tenant: "garden.synthetic", Issuer: "local-synthetic-issuer", Audience: "garden-local-synthetic", Scopes: []string{"ledger.plan", "ledger.apply", "ledger.read:product"}, IssuedAt: clock().Unix(), ExpiresAt: clock().Add(4 * time.Minute).Unix()}
+	keyPrincipal := auth.Principal{CredentialID: binding.CredentialID, Subject: "software:local-participant", Participant: "software:synthetic-participant", Tenant: "garden.synthetic", Issuer: "local-synthetic-issuer", Audience: "garden-local-synthetic", Scopes: []string{"ledger.plan", "ledger.apply", "ledger.read:product"}, IssuedAt: clock().Unix(), ExpiresAt: clock().Add(4 * time.Minute).Unix(), KeyAlgorithm: normalizedParticipantKey.Algorithm, KeyFingerprint: normalizedParticipantKey.Fingerprint}
 	keyChallenge, err := challenges.Issue()
 	if err != nil {
 		t.Fatal(err)
