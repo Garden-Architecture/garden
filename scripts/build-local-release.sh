@@ -1,5 +1,12 @@
 #!/bin/sh
 set -eu
+stat_uid() {
+ if stat --version >/dev/null 2>&1; then
+  stat -c '%u' "$1"
+ else
+  stat -f '%u' "$1"
+ fi
+}
 # Build a reviewable local candidate only. This neither installs nor starts it.
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
@@ -11,7 +18,7 @@ umask 077
 output="$root/.garden-releases"
 [ ! -L "$output" ] || { echo 'Release directory must not be a symlink.' >&2; exit 1; }
 mkdir -p "$output"
-[ "$(stat -f %u "$output")" = "$(id -u)" ] || { echo 'Release directory must be owned by the current user.' >&2; exit 1; }
+[ "$(stat_uid "$output")" = "$(id -u)" ] || { echo 'Release directory must be owned by the current user.' >&2; exit 1; }
 temp=$(mktemp -d "${TMPDIR:-/tmp}/garden-release.XXXXXXXX")
 marker=$(openssl rand -hex 32)
 printf '%s\n' "$marker" > "$temp/.garden-release-session"

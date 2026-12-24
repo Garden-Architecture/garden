@@ -13,6 +13,10 @@ This source-only update extends the Developer Preview with the bounded, governed
 - **Structured disclosure and provenance.** Observation preserves source identity, recorded positions, disclosure provenance and explicit `fresh`, `restricted`, `unauthenticated` and `unavailable` outcomes. Non-disclosure is not treated as absence, and unavailable sources are distinguished from restricted knowledge.
 - **Provider-independent observation.** Observation contracts use standard participant credentials and Runtime boundaries rather than requiring a particular identity provider, model provider or orchestration framework.
 
+## Portability correction
+
+Local backup staging, service-state, synthetic restore and recovered-service ownership checks now select GNU or BSD `stat` syntax explicitly instead of assuming macOS BSD flags. The same fail-closed ownership, path-identity, marker and symlink protections apply on macOS and Linux. Focused non-root GNU/Linux verification exercises the backup staging, cleanup and script ownership-check paths.
+
 ## Acceptance boundary
 
 These capabilities are demonstrated by unit, Runtime, CLI and disposable PostgreSQL tests using synthetic identities, synthetic Garden data and local services. They do not establish live operational acceptance against an operational Garden, production identity-provider or key custody, off-host recovery, governed execution, autonomous development or production readiness. Observation never confers approval, execution, administration or Ledger-wide observation authority. Full Appendix C/F1 acceptance and architectural conformance remain incomplete.

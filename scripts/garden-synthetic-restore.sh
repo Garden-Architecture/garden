@@ -1,5 +1,12 @@
 #!/bin/sh
 set -eu
+stat_uid() {
+ if stat --version >/dev/null 2>&1; then
+  stat -c '%u' "$1"
+ else
+  stat -f '%u' "$1"
+ fi
+}
 # Restores only an owner-verified synthetic backup to a new PostgreSQL server.
 # Never removes a source or target, including after partial failure.
 [ "$(id -un)" = garden-service ] || { echo 'Run directly as garden-service.' >&2; exit 1; }
@@ -9,7 +16,7 @@ case "${GARDEN_LOCAL_PROFILE:-synthetic}" in
  architecture-local) state="$home/.garden-operational-architecture"; db_name=garden_architecture_local; prefix=gardenarch; label=garden.architecture.profile; label_recovery=garden.architecture.recovery; label_source=garden.architecture.source ;;
  *) echo 'Unknown local recovery profile.' >&2; exit 1 ;;
 esac
-[ "$(stat -f %u "$home")" = "$(id -u)" ] || { echo 'Service home unavailable.' >&2; exit 1; }
+[ "$(stat_uid "$home")" = "$(id -u)" ] || { echo 'Service home unavailable.' >&2; exit 1; }
 [ "$#" = 3 ] || { echo 'Expected owner-verified archive, SHA-256 and unique recovery ID.' >&2; exit 1; }
 archive=$1; digest=$2; recovery=$3
 case "$recovery" in recovery-*) suffix=${recovery#recovery-};; *) echo 'Invalid recovery ID.' >&2; exit 1;; esac

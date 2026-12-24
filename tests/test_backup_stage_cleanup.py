@@ -6,7 +6,31 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = (ROOT / 'scripts/garden-service-local.sh').read_text()
-FUNCTION = SCRIPT.split('# BEGIN BACKUP STAGE CLEANUP\n', 1)[1].split('# END BACKUP STAGE CLEANUP', 1)[0]
+STAT_UID = 'stat_uid() {\n' + SCRIPT.split('stat_uid() {\n', 1)[1].split('\n}\n', 1)[0] + '\n}\n'
+FUNCTION = STAT_UID + SCRIPT.split('# BEGIN BACKUP STAGE CLEANUP\n', 1)[1].split('# END BACKUP STAGE CLEANUP', 1)[0]
+
+
+def write_fake_stat(directory, flavor):
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / 'stat'
+    uid = str(os.getuid())
+    if flavor == 'gnu':
+        path.write_text(f'''#!/bin/sh
+case "$1" in
+ --version) echo 'stat (GNU coreutils) fixture'; exit 0;;
+ -c) [ "$2" = '%u' ] || exit 1; printf '%s\\n' '{uid}' ;;
+ *) echo 'unexpected GNU stat invocation' >&2; exit 1;;
+esac
+''')
+    else:
+        path.write_text(f'''#!/bin/sh
+case "$1" in
+ --version) exit 1;;
+ -f) [ "$2" = '%u' ] || exit 1; printf '%s\\n' '{uid}' ;;
+ *) echo 'unexpected BSD stat invocation' >&2; exit 1;;
+esac
+''')
+    path.chmod(0o755)
 
 
 class BackupStageCleanupTests(unittest.TestCase):
@@ -41,12 +65,31 @@ class BackupStageCleanupTests(unittest.TestCase):
         self.assertNotEqual(cleanup(other, 'b' * 24).returncode, 0)
         self.assertTrue(unrelated.exists())
 
+    def test_cleanup_selects_gnu_and_bsd_stat_syntax(self):
+        for flavor in ('gnu', 'bsd'):
+            with self.subTest(flavor=flavor):
+                root = Path(tempfile.mkdtemp(prefix='garden-backup-stat-test-')).resolve()
+                (root / '.test-session').write_text('backup-stat-regression\n')
+                marker = 'a' * 24
+                stage = root / ('backup-stage-' + marker)
+                stage.mkdir()
+                (stage / '.session-marker').write_text(marker + '\n')
+                fake = root / 'fake'
+                write_fake_stat(fake, flavor)
+                env = dict(os.environ, PATH=str(fake) + os.pathsep + os.environ['PATH'])
+                def cleanup(path, token=marker):
+                    return subprocess.run(['sh', '-c', FUNCTION + '\ncleanup_backup_stage "$1" "$2" "$3"', 'sh', str(root), str(path), token], env=env, capture_output=True)
+                self.assertNotEqual(cleanup(stage, 'b' * 24).returncode, 0)
+                self.assertTrue(stage.exists())
+                self.assertEqual(cleanup(stage).returncode, 0)
+                self.assertFalse(stage.exists())
+
 
 if __name__ == '__main__':
     unittest.main()
 
 class BackupStagingFlowTests(unittest.TestCase):
-    def test_sealed_archive_has_payload_and_unique_stage_is_removed(self):
+    def run_backup_flow(self, stat_flavor):
         root = Path(tempfile.mkdtemp(prefix='garden-backup-flow-test-')).resolve()
         (root / '.test-session').write_text('backup-flow-regression\n')
         state = root / 'state'; state.mkdir()
@@ -84,7 +127,9 @@ docker_local() {
 }
 ''' + branch
         env = dict(os.environ, TEST_ROOT=str(root), state=str(state), bundle=str(bundle), tls_dir=str(tls),
-                   profile='fixture', label='fixture.label', db_name='garden_local_synthetic', foundation_profile='synthetic')
+                   profile='fixture', label='fixture.label', db_name='garden_local_synthetic', foundation_profile='synthetic',
+                   PATH=str(root / 'fake') + os.pathsep + os.environ['PATH'])
+        write_fake_stat(root / 'fake', stat_flavor)
         result = subprocess.run(['sh', '-c', harness], env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((root / 'sealed').read_text().strip(), 'sealed')
@@ -94,3 +139,8 @@ docker_local() {
         self.assertNotIn('.session-marker', archive)
         self.assertEqual(list(state.glob('backup-stage-*')), [])
         self.assertFalse((state / 'backup-pending.tar').exists())
+
+    def test_sealed_archive_has_payload_and_unique_stage_is_removed(self):
+        for flavor in ('gnu', 'bsd'):
+            with self.subTest(flavor=flavor):
+                self.run_backup_flow(flavor)

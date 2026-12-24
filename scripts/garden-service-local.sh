@@ -1,10 +1,17 @@
 #!/bin/sh
 set -eu
+stat_uid() {
+ if stat --version >/dev/null 2>&1; then
+  stat -c '%u' "$1"
+ else
+  stat -f '%u' "$1"
+ fi
+}
 # Explicitly separated local installations; no command removes state.
 account=$(id -un)
 [ "$account" = garden-service ] || { echo 'Run directly as garden-service.' >&2; exit 1; }
 uid=$(id -u); home=${HOME:?HOME required}
-[ -d "$home" ] && [ "$(stat -f %u "$home")" = "$uid" ] || { echo 'The service home is unavailable or not owned by this account.' >&2; exit 1; }
+[ -d "$home" ] && [ "$(stat_uid "$home")" = "$uid" ] || { echo 'The service home is unavailable or not owned by this account.' >&2; exit 1; }
 bundle=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 case "${GARDEN_LOCAL_PROFILE:-synthetic}" in
  synthetic) state="$home/.garden-operational-synthetic"; db_name=garden_local_synthetic; tenant=garden.synthetic; issuer=local-synthetic-issuer; audience=garden-local-synthetic; tls_dir="$home/.garden-service-tls"; tls_init=init; prefix=gardenop; label=garden.synthetic.profile; foundation_profile=synthetic ;;
@@ -27,9 +34,9 @@ cleanup_backup_stage() {
  [ -d "$cleanup_root" ] && [ ! -L "$cleanup_root" ] && [ -d "$cleanup_stage" ] && [ ! -L "$cleanup_stage" ] || return 1
  [ "$(CDPATH= cd -- "$cleanup_root" && pwd -P)" = "$cleanup_root" ] || return 1
  [ "$(CDPATH= cd -- "$cleanup_stage" && pwd -P)" = "$cleanup_stage" ] || return 1
- [ "$(stat -f %u "$cleanup_root")" = "$(id -u)" ] && [ "$(stat -f %u "$cleanup_stage")" = "$(id -u)" ] || return 1
+ [ "$(stat_uid "$cleanup_root")" = "$(id -u)" ] && [ "$(stat_uid "$cleanup_stage")" = "$(id -u)" ] || return 1
  [ -f "$cleanup_stage/.session-marker" ] && [ ! -L "$cleanup_stage/.session-marker" ] || return 1
- [ "$(stat -f %u "$cleanup_stage/.session-marker")" = "$(id -u)" ] && [ "$(cat "$cleanup_stage/.session-marker")" = "$cleanup_marker" ] || return 1
+ [ "$(stat_uid "$cleanup_stage/.session-marker")" = "$(id -u)" ] && [ "$(cat "$cleanup_stage/.session-marker")" = "$cleanup_marker" ] || return 1
  rm -rf -- "$cleanup_stage"
 }
 # END BACKUP STAGE CLEANUP
@@ -203,7 +210,7 @@ case "$command" in
   else
    GARDEN_LOCAL_PROFILE=architecture-local GARDEN_ARCHITECTURE_PRODUCT_DSN="$material_dsn" "$bundle/bin/garden-backup" audit-materials
   fi
-  [ -d "$state" ] && [ ! -L "$state" ] && [ "$(CDPATH= cd -- "$state" && pwd -P)" = "$state" ] && [ "$(stat -f %u "$state")" = "$(id -u)" ] || { echo 'Service state identity is unsafe.' >&2; exit 1; }
+  [ -d "$state" ] && [ ! -L "$state" ] && [ "$(CDPATH= cd -- "$state" && pwd -P)" = "$state" ] && [ "$(stat_uid "$state")" = "$(id -u)" ] || { echo 'Service state identity is unsafe.' >&2; exit 1; }
   suffix=$(openssl rand -hex 12); case "$suffix" in ''|*[!0-9a-f]*) echo 'Invalid backup session identity.' >&2; exit 1;; esac
   [ "${#suffix}" -eq 24 ] || { echo 'Invalid backup session identity.' >&2; exit 1; }
   stage="$state/backup-stage-$suffix"; mkdir "$stage"

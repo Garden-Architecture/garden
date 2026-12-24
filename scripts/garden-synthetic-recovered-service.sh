@@ -1,5 +1,12 @@
 #!/bin/sh
 set -eu
+stat_uid() {
+ if stat --version >/dev/null 2>&1; then
+  stat -c '%u' "$1"
+ else
+  stat -f '%u' "$1"
+ fi
+}
 # Start only the retained synthetic recovery target, never the source database.
 [ "$(id -un)" = garden-service ] || { echo 'Run directly as garden-service.' >&2; exit 1; }
 [ "$#" = 2 ] || { echo 'Expected init|foundation-start|ledger-start|foundation-stop|ledger-stop and recovery ID.' >&2; exit 1; }
@@ -8,7 +15,7 @@ case "$recovery" in recovery-*) suffix=${recovery#recovery-};; *) exit 1;; esac
 case "$suffix" in ''|*[!0-9a-f]*) exit 1;; esac
 [ "${#suffix}" -eq 24 ] || exit 1
 home=${HOME:?}; state="$home/.garden-operational-synthetic"; root="$state/$recovery"; config="$root/config"
-[ "$(stat -f %u "$home")" = "$(id -u)" ] && [ -f "$root/comparison.txt" ] && [ -f "$root/target-container" ] || { echo 'Verified synthetic recovery state unavailable.' >&2; exit 1; }
+[ "$(stat_uid "$home")" = "$(id -u)" ] && [ -f "$root/comparison.txt" ] && [ -f "$root/target-container" ] || { echo 'Verified synthetic recovery state unavailable.' >&2; exit 1; }
 unset DOCKER_HOST DOCKER_CONTEXT COLIMA_HOME LIMA_HOME LIMACTL LIMA_INSTANCE LIMA_SHELL LIMA_WORKDIR
 unset DYLD_LIBRARY_PATH DYLD_FRAMEWORK_PATH DYLD_INSERT_LIBRARIES
 PATH="$state/runtime/bin:/usr/bin:/bin:/usr/sbin:/sbin"; export PATH

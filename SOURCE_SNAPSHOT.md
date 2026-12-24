@@ -1,6 +1,6 @@
 # Source snapshot
 
-This source-only update was assembled from verified private source commit `e27900ea2fc604771e5a0c25a2be5e063c7bb301` and reconciled against public baseline `cb8e36fb11d8b2aa2f8829c01011344d4c16a2fc`. It contains no private Git history, operational Gardens, credentials, owner journals, private context or live authority. `SOURCE_MANIFEST.sha256` lists SHA-256 digests for every snapshot file except the manifest itself.
+This corrective source-only update applies verified private source commit `0b37b19b2e316d716355d929ef835d25a3150796` to the previously published snapshot `d06eb487aad535688687c7dc8889589b787f373d`. That snapshot was assembled from verified private source commit `e27900ea2fc604771e5a0c25a2be5e063c7bb301` and reconciled against public baseline `cb8e36fb11d8b2aa2f8829c01011344d4c16a2fc`. The correction makes local ownership checks select GNU or BSD `stat` syntax explicitly without changing ownership, path-identity, marker or symlink protections. This source contains no private Git history, operational Gardens, credentials, owner journals, private context or live authority. `SOURCE_MANIFEST.sha256` lists SHA-256 digests for every snapshot file except the manifest itself.
 
 ## Public-only baseline material retained
 
